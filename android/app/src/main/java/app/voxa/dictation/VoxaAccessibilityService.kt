@@ -48,6 +48,11 @@ class VoxaAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        try { relayoutTab() } catch (e: Exception) { Log.w("Voxa", "relayout failed", e) }
+    }
+
     override fun onInterrupt() {}
 
     override fun onDestroy() {
@@ -69,11 +74,11 @@ class VoxaAccessibilityService : AccessibilityService() {
         )
         node?.recycle()
         // keep the tab alive while the user is mid-gesture
-        if (show || gesture?.recording == true) showTab() else removeTab()
+        if (show || gesture != null) showTab() else removeTab()
     }
 
     private fun showTab() {
-        if (tabShown) return
+        if (tabShown) { relayoutTab(); return }
         val v = TabView(this)
         val lp = WindowManager.LayoutParams(
             tabW, tabH,
@@ -90,6 +95,16 @@ class VoxaAccessibilityService : AccessibilityService() {
         tab = v
         tabParams = lp
         tabShown = true
+    }
+
+    private fun relayoutTab() {
+        val lp = tabParams ?: return
+        val v = tab ?: return
+        val y = tabPos.yPx(screenH, tabH)
+        if (lp.y != y || lp.width != tabW || lp.height != tabH) {
+            lp.y = y; lp.width = tabW; lp.height = tabH
+            wm.updateViewLayout(v, lp)
+        }
     }
 
     private fun removeTab() {
