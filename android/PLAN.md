@@ -87,6 +87,8 @@ compileSdk/targetSdk 35, minSdk 26, build-tools 37.0.0, JUnit 4.13.2, `org.json:
 - [ ] **Step 3: Verify.** Run `./gradlew :app:assembleDebug`. Expected: `BUILD SUCCESSFUL` and `app/build/outputs/apk/debug/app-debug.apk` exists. If AGP 9.5.3 rejects Gradle 9.9.4, or KGP rejects JDK 25, change only those versions and write down the working set in this file.
 - [ ] **Step 4: Commit.** Run `git add android && git commit -m "android: gradle scaffold"`. Don't commit `local.properties`.
 
+Working versions: AGP 9.5.3, Gradle 9.9.4, KGP 2.4.20, JDK 25, compileSdk 35, build-tools 37.0.0 (all as specified, no changes needed).
+
 ### Task 2: Text pipeline (port of the desktop `finish()`)
 
 **Files:**
