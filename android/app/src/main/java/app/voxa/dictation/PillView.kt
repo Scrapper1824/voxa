@@ -79,7 +79,7 @@ class PillView(ctx: Context, private val imeTop: () -> Int?) : View(ctx) {
             lp = p
         } catch (e: Exception) {
             Log.w("Voxa", "pill show failed", e)
-            lp = null
+            detach()
             return
         }
         removeCallbacks(tick)
@@ -98,16 +98,29 @@ class PillView(ctx: Context, private val imeTop: () -> Int?) : View(ctx) {
     fun hide() {
         removeCallbacks(tick)
         removeCallbacks(autoHide)
-        if (lp == null) return
+        if (lp == null && !isAttachedToWindow) return
+        detach()
+    }
+
+    /** Removes the window if it is attached (even half-set-up), then forgets the params. */
+    private fun detach() {
+        if (lp != null || isAttachedToWindow) {
+            try { wm.removeView(this) } catch (e: Exception) { Log.w("Voxa", "pill removeView failed", e) }
+        }
         lp = null
-        try { wm.removeView(this) } catch (e: Exception) { Log.w("Voxa", "pill hide failed", e) }
     }
 
     /** Re-place the pill, e.g. after the keyboard moved or the screen rotated. */
     fun relayout() {
         val p = lp ?: return
         layout(p)
-        try { wm.updateViewLayout(this, p) } catch (e: Exception) { Log.w("Voxa", "pill relayout failed", e) }
+        try {
+            wm.updateViewLayout(this, p)
+        } catch (e: Exception) {
+            Log.w("Voxa", "pill relayout failed", e)
+            removeCallbacks(tick); removeCallbacks(autoHide)
+            detach()
+        }
     }
 
     private fun layout(p: WindowManager.LayoutParams) {

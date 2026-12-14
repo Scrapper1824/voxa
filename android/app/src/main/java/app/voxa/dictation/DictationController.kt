@@ -5,9 +5,11 @@ import android.accessibilityservice.AccessibilityService
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import app.voxa.dictation.core.GestureEvent
 import app.voxa.dictation.core.GroqException
+import app.voxa.dictation.core.LockTimer
 import app.voxa.dictation.core.TextPipeline
 import app.voxa.dictation.core.TranscriptionHint
 import java.util.concurrent.ExecutorService
@@ -29,6 +31,7 @@ class DictationController(
 
     private var state = State.IDLE
     private var dead = false
+    private var startedAt = 0L
     private val main = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "voxa-groq") }
     private val autoStop = Runnable { if (state == State.LOCKED) stop() }
@@ -45,7 +48,8 @@ class DictationController(
             GestureEvent.Lock -> if (state == State.RECORDING) {
                 state = State.LOCKED
                 pill.show(PillState.LOCKED)
-                main.postDelayed(autoStop, LOCK_MAX_MS)
+                // 600 s from recording start, like the desktop (index.html:470/479)
+                main.postDelayed(autoStop, LockTimer.remainingMs(startedAt, SystemClock.elapsedRealtime()))
             }
             GestureEvent.Stop -> if (state == State.RECORDING || state == State.LOCKED) stop()
             GestureEvent.Reposition -> {}
@@ -67,6 +71,7 @@ class DictationController(
             error("Microphone unavailable")
             return
         }
+        startedAt = SystemClock.elapsedRealtime()
         state = State.RECORDING
         pill.show(PillState.RECORDING)
         buzz()
@@ -82,8 +87,8 @@ class DictationController(
 
     private fun stop() {
         main.removeCallbacks(autoStop)
-        val wav = recorder.stop()
-        if (wav == null) {
+        val pcm = recorder.stop()
+        if (pcm == null) {
             inserter.release()
             pill.hide()
             state = State.IDLE
@@ -99,13 +104,16 @@ class DictationController(
             executor.execute {
                 try {
                     val client = GroqClient(key)
+                    val wav = Recorder.toWav(pcm) // joining + encoding up to ~19 MB stays off the main thread
                     val raw = client.transcribe(wav, lang, hint)
                     if (raw.isBlank()) { post { error("Heard nothing") }; return@execute }
                     val res = TextPipeline.process(raw, cfg) { p, big -> client.chat(p, big) }
                     post {
                         if (res.text.isEmpty() && !res.pressEnter) { error("Heard nothing"); return@post }
-                        val ok = inserter.insert(res.text, res.pressEnter)
-                        if (ok) { pill.hide(); state = State.IDLE } else error("Copied — paste it")
+                        inserter.insert(res.text, res.pressEnter) { ok ->
+                            if (dead) return@insert
+                            if (ok) { pill.hide(); state = State.IDLE } else error("Copied — paste it")
+                        }
                     }
                 } catch (ex: GroqException) {
                     post { error(ex.message ?: "Groq error") }
@@ -138,9 +146,5 @@ class DictationController(
         inserter.release()
         pill.hide()
         state = State.IDLE
-    }
-
-    companion object {
-        private const val LOCK_MAX_MS = 600_000L
     }
 }

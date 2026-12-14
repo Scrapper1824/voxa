@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import app.voxa.dictation.core.AfterSet
 import app.voxa.dictation.core.Insert
 
 /** Inserts text into the field that was focused when recording started. Main thread only. */
@@ -25,58 +26,73 @@ class Inserter(private val service: AccessibilityService) {
         return node != null
     }
 
-    /** @return true if the text went into the field; false if it was only copied to the clipboard. */
-    fun insert(text: String, pressEnter: Boolean): Boolean {
+    /**
+     * Inserts [text] and reports on the main thread through [done]: true if it went into the field,
+     * false if it was only copied to the clipboard. May finish asynchronously (~150 ms) when a field
+     * accepts SET_TEXT but applies it later (Chrome, WebView).
+     */
+    fun insert(text: String, pressEnter: Boolean, done: (Boolean) -> Unit) {
         val n = node
         node = null
+        var finished = false
+        fun finish(ok: Boolean) {
+            if (finished) return
+            finished = true
+            if (ok) {
+                if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try { n?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
+                    catch (e: Exception) { Log.w("Voxa", "enter failed", e) }
+                }
+            } else copy(text)
+            recycle(n)
+            done(ok)
+        }
         try {
-            if (n == null || !n.refresh()) {
-                copy(text)
-                return false
-            }
-            if (text.isNotEmpty()) {
-                val original = n.text?.toString()
-                val hint = n.isShowingHintText
-                val selStart = n.textSelectionStart
-                val selEnd = n.textSelectionEnd
-                val plan = Insert.insertAt(original, selStart, selEnd, text, hint)
-                val setOk = n.performAction(
-                    AccessibilityNodeInfo.ACTION_SET_TEXT,
-                    Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, plan.newText)
-                    },
-                )
-                if (setOk) {
-                    n.performAction(
-                        AccessibilityNodeInfo.ACTION_SET_SELECTION,
-                        Bundle().apply {
-                            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, plan.cursor)
-                            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, plan.cursor)
-                        },
-                    )
-                }
-                n.refresh()
-                val now = n.text?.toString()
-                // Paste only if SET_TEXT failed or the field still holds its old text, so a field that
-                // reformats what it was given (e.g. a length filter) doesn't get the text twice.
-                if (now != plan.newText && (!setOk || now == original)) {
-                    if (!paste(n, text, original, selStart, selEnd, hint)) {
-                        copy(text)
-                        return false
+            if (n == null || !n.refresh()) { finish(false); return }
+            if (text.isEmpty()) { finish(true); return }
+            val original = n.text?.toString()
+            val hint = n.isShowingHintText
+            val selStart = n.textSelectionStart
+            val selEnd = n.textSelectionEnd
+            val plan = Insert.insertAt(original, selStart, selEnd, text, hint)
+            val setOk = n.performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, plan.newText)
+                },
+            )
+            if (setOk) setCursor(n, plan.cursor)
+            fun readNow(): String? { n.refresh(); return n.text?.toString() }
+            fun pasteOrCopy() = finish(paste(n, text, original, selStart, selEnd, hint))
+            when (Insert.afterSetText(setOk, original, readNow(), plan.newText, recheck = false)) {
+                AfterSet.DONE -> finish(true)
+                AfterSet.PASTE -> pasteOrCopy()
+                AfterSet.RECHECK -> main.postDelayed({
+                    try {
+                        when (Insert.afterSetText(setOk, original, readNow(), plan.newText, recheck = true)) {
+                            AfterSet.PASTE -> pasteOrCopy()
+                            else -> { setCursor(n, plan.cursor); finish(true) } // applied late: place cursor again
+                        }
+                    } catch (e: Exception) {
+                        Log.w("Voxa", "insert recheck failed", e)
+                        finish(false)
                     }
-                }
+                }, RECHECK_MS)
             }
-            if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-            }
-            return true
         } catch (e: Exception) {
             Log.w("Voxa", "insert failed", e)
-            copy(text)
-            return false
-        } finally {
-            recycle(n)
+            finish(false)
         }
+    }
+
+    private fun setCursor(n: AccessibilityNodeInfo, at: Int) {
+        n.performAction(
+            AccessibilityNodeInfo.ACTION_SET_SELECTION,
+            Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, at)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, at)
+            },
+        )
     }
 
     /** Clipboard + ACTION_PASTE at the original selection, restoring the old clip after 600 ms. */
@@ -118,5 +134,9 @@ class Inserter(private val service: AccessibilityService) {
     @Suppress("DEPRECATION")
     private fun recycle(n: AccessibilityNodeInfo?) {
         if (n != null && Build.VERSION.SDK_INT < 33) try { n.recycle() } catch (_: Exception) {}
+    }
+
+    companion object {
+        private const val RECHECK_MS = 150L
     }
 }

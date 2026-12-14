@@ -14,16 +14,21 @@ class MicUnavailableException : Exception("Microphone unavailable")
 
 /**
  * 16 kHz mono 16-bit capture into memory on a background thread. [start] throws
- * [MicUnavailableException] if the mic can't be opened; the AudioRecord is always released.
+ * [MicUnavailableException] if the mic can't be opened. Once started, the capture thread owns the
+ * AudioRecord: it alone calls read/stop/release, so the record is never released mid-read.
  */
 class Recorder {
-    private var rec: AudioRecord? = null
-    private var thread: Thread? = null
-    @Volatile private var running = false
-    private val chunks = ArrayList<ShortArray>()
-    private var total = 0
+    /** One recording. Its thread fills [chunks] and releases [rec] when [running] goes false. */
+    private class Session(val rec: AudioRecord) {
+        @Volatile var running = true
+        val chunks = ArrayList<ShortArray>()
+        var total = 0
+        var thread: Thread? = null
+    }
 
-    val isActive: Boolean get() = rec != null
+    private var session: Session? = null
+
+    val isActive: Boolean get() = session != null
 
     @SuppressLint("MissingPermission")
     fun start(onLevel: (Float) -> Unit) {
@@ -46,60 +51,68 @@ class Recorder {
             Log.w("Voxa", "startRecording failed", e)
         }
         if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { r.release(); throw MicUnavailableException() }
-        synchronized(chunks) { chunks.clear(); total = 0 }
-        rec = r
-        running = true
-        thread = Thread({ loop(r, onLevel) }, "voxa-rec").also { it.start() }
+        val s = Session(r)
+        s.thread = Thread({ loop(s, onLevel) }, "voxa-rec").also { it.start() }
+        session = s
     }
 
-    private fun loop(r: AudioRecord, onLevel: (Float) -> Unit) {
+    private fun loop(s: Session, onLevel: (Float) -> Unit) {
         val buf = ShortArray(CHUNK)
-        while (running) {
-            val n = r.read(buf, 0, buf.size)
-            if (n < 0) { Log.w("Voxa", "AudioRecord.read error $n"); break }
-            if (n == 0) continue
-            var peak = 0
-            for (i in 0 until n) { val a = abs(buf[i].toInt()); if (a > peak) peak = a }
-            synchronized(chunks) { chunks.add(buf.copyOf(n)); total += n }
-            // same curve as the desktop overlay: min(1, sqrt(peak) * 1.5)
-            onLevel(min(1f, sqrt(peak / 32768f) * 1.5f))
+        try {
+            while (s.running) {
+                val n = s.rec.read(buf, 0, buf.size)
+                if (n < 0) { Log.w("Voxa", "AudioRecord.read error $n"); break }
+                if (n == 0) continue
+                var peak = 0
+                for (i in 0 until n) { val a = abs(buf[i].toInt()); if (a > peak) peak = a }
+                synchronized(s) { s.chunks.add(buf.copyOf(n)); s.total += n }
+                // same curve as the desktop overlay: min(1, sqrt(peak) * 1.5)
+                onLevel(min(1f, sqrt(peak / 32768f) * 1.5f))
+            }
+        } catch (e: Exception) {
+            Log.w("Voxa", "capture loop failed", e)
+        } finally {
+            try { s.rec.stop() } catch (e: Exception) { Log.w("Voxa", "AudioRecord.stop failed", e) }
+            s.rec.release()
         }
     }
 
-    /** Stops and returns the WAV, or null if shorter than 0.4 s (or nothing was recording). */
-    fun stop(): ByteArray? {
-        if (rec == null) return null
-        halt()
-        val pcm = synchronized(chunks) {
-            val out = ShortArray(total)
-            var o = 0
-            for (c in chunks) { c.copyInto(out, o); o += c.size }
-            chunks.clear(); total = 0
-            out
-        }
-        if (pcm.size < MIN_SAMPLES) return null
-        return Wav.encode(pcm, RATE)
+    /**
+     * Stops and returns the raw PCM chunks (cheap: no copying), or null if shorter than 0.4 s or
+     * nothing was recording. Join them and encode the WAV off the main thread with [toWav].
+     */
+    fun stop(): List<ShortArray>? {
+        val s = halt() ?: return null
+        val (chunks, total) = synchronized(s) { ArrayList(s.chunks) to s.total }
+        if (total < MIN_SAMPLES) return null
+        return chunks
     }
 
     fun cancel() {
-        if (rec == null) return
         halt()
-        synchronized(chunks) { chunks.clear(); total = 0 }
     }
 
-    private fun halt() {
-        running = false
-        val r = rec
-        rec = null
-        try { r?.stop() } catch (e: Exception) { Log.w("Voxa", "AudioRecord.stop failed", e) }
-        try { thread?.join(1000) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
-        thread = null
-        r?.release()
+    /** Signals the thread to stop and waits briefly; the thread releases the AudioRecord itself. */
+    private fun halt(): Session? {
+        val s = session ?: return null
+        session = null
+        s.running = false
+        try { s.thread?.join(1000) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+        if (s.thread?.isAlive == true) Log.w("Voxa", "capture thread still running; it will release the mic when read returns")
+        return s
     }
 
     companion object {
         const val RATE = 16000
         private const val CHUNK = 800 // 50 ms
         private const val MIN_SAMPLES = (RATE * 0.4).toInt()
+
+        /** Joins the chunks from [stop] into a WAV. Call off the main thread. */
+        fun toWav(chunks: List<ShortArray>): ByteArray {
+            val pcm = ShortArray(chunks.sumOf { it.size })
+            var o = 0
+            for (c in chunks) { c.copyInto(pcm, o); o += c.size }
+            return Wav.encode(pcm, RATE)
+        }
     }
 }

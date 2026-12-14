@@ -2,6 +2,9 @@ package app.voxa.dictation.core
 
 data class InsertPlan(val newText: String, val cursor: Int)
 
+/** What to do after ACTION_SET_TEXT, given the field's re-read text. */
+enum class AfterSet { DONE, PASTE, RECHECK }
+
 object Insert {
     private const val NO_SPACE_BEFORE = ".,!?;:)]}%'\"…"
 
@@ -30,4 +33,17 @@ object Insert {
         val head = before + lead + out
         return InsertPlan(head + trail + after, head.length)
     }
+
+    /**
+     * Decides whether SET_TEXT took. Paste only when it was refused, or accepted but the field still
+     * shows its original text after a delayed [recheck] (async fields such as Chrome/WebView apply it
+     * later, so pasting at once would insert twice). A field that reformatted the text is left alone.
+     */
+    fun afterSetText(setOk: Boolean, original: String?, now: String?, newText: String, recheck: Boolean): AfterSet =
+        when {
+            now == newText -> AfterSet.DONE
+            !setOk -> AfterSet.PASTE
+            now == original -> if (recheck) AfterSet.PASTE else AfterSet.RECHECK
+            else -> AfterSet.DONE
+        }
 }
