@@ -149,6 +149,7 @@ class VoxaAccessibilityService : AccessibilityService() {
         try {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    tab?.isPressed = true
                     gesture = EdgeGesture(density, screenW).also { it.down(e.rawX, e.rawY) }
                     lastRawY = e.rawY
                     repositioned = false
@@ -171,6 +172,7 @@ class VoxaAccessibilityService : AccessibilityService() {
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tab?.isPressed = false
                     val ev = if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
                         if (gesture?.recording == true) GestureEvent.Cancel else null
                     } else gesture?.up(e.rawX, e.rawY)
@@ -201,7 +203,7 @@ class VoxaAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        const val TAB_W_DP = 14f
-        const val TAB_H_DP = 72f
+        const val TAB_W_DP = 22f
+        const val TAB_H_DP = 76f // 64 dp handle + 12 dp glow room
     }
 }
