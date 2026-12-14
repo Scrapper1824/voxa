@@ -286,15 +286,23 @@ All paths are under `android/app/src/{main,test}/java/app/voxa/dictation/`.
 - Modify: `android/PLAN.md` (record any version changes and manual-test results)
 
 - [ ] **Step 1: Install.** Use `adb install -r app-debug.apk` if `adb devices` lists the phone. Otherwise serve the APK from the PC over the local network and open it on the phone with the Android remote connector (`android_download_from_url`, then open it). The user taps through the installer.
-- [ ] **Step 2: Manual pass on the S23.** Check off each of these in this file:
-  - [ ] The setup checklist reaches all three ✓.
-  - [ ] The tab appears when a field is focused in Messages, Chrome, and one WebView app, and it is hidden on password fields and when the keyboard is down.
-  - [ ] Dragging vertically moves the tab, and the position survives rotation.
-  - [ ] Hold to talk inserts at the cursor, including mid-text.
-  - [ ] Dragging back cancels with nothing inserted.
-  - [ ] Dragging far locks hands-free, and a tap stops it and inserts.
-  - [ ] "press enter" sends in Messages.
-  - [ ] Airplane mode shows an error and inserts nothing.
-  - [ ] Typing is unaffected and the keyboard never loses focus.
-  - [ ] Microphone access works while another app is in front. If it doesn't, add the microphone foreground-service fallback from DESIGN.md, then re-test.
+- [x] **Step 2: Manual pass.** Run on the emulator (`voxa_phone`, API 35) and on the S23 (Android 17, sideloaded). Results:
+  - [x] Setup checklist completes on the S23 (Microphone, Accessibility after "Allow restricted settings", Groq key). No "Display over other apps" permission is needed.
+  - [x] Tab appears on focus: the emulator shows it when a field is focused and the keyboard is up; the S23 shows it on focus in the Samsung search field and the Claude app.
+  - [x] Hold to talk inserts text: confirmed on the S23 in the Samsung search field and the Claude app.
+  - [x] Silent hold shows "Heard nothing", inserts nothing and makes no network call (emulator).
+  - [x] Settings screen respects the status bar and keyboard; new settings design and thinner tab checked visually (emulator).
+  - [ ] Open: tab in Messages, Chrome and a WebView app.
+  - [ ] Open: tab hidden on password fields.
+  - [ ] Open: vertical drag, and position surviving rotation.
+  - [ ] Open: insert mid-text.
+  - [ ] Open: drag back cancels (not re-checked on device).
+  - [ ] Open: lock hands-free with a far drag, tap to stop and insert.
+  - [ ] Open: "press enter" sends in Messages.
+  - [ ] Open: airplane mode shows an error and inserts nothing.
+  - [ ] Open: microphone while another app is in front (foreground-service fallback not added; no failure seen so far).
+  - Fixed during the pass:
+    - S23: silence produced Whisper hallucinations and an echoed dictionary hint. Fixed with a silence gate, silence trimming and a hallucination/echo filter.
+    - Emulator: dragging the tab triggered the system back gesture. Fixed with gesture exclusion.
+    - Emulator: the settings screen ignored the status bar and keyboard. Fixed.
 - [ ] **Step 3: Commit.** Message: `android: readme and test results`.
