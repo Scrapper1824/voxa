@@ -75,9 +75,14 @@ class SettingsActivity : Activity() {
             isFocusableInTouchMode = true
         }
         scroll.addView(root, ViewGroup.LayoutParams(MATCH, WRAP))
-        setContentView(scroll)
-        scroll.clipToPadding = false
-        scroll.setOnApplyWindowInsetsListener { v, w ->
+        // Insets go on an outer container, not on the ScrollView: padding the ScrollView and then
+        // calling root.requestFocus() made it scroll by exactly the padding, cancelling the inset.
+        val container = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
+        container.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
+        setContentView(container)
+        // Edge-to-edge (forced on API 35): pad for system bars + IME so content clears the bars and
+        // the ScrollView shrinks above the keyboard (it then scrolls the focused field into view).
+        container.setOnApplyWindowInsetsListener { v, w ->
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 val i = w.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
                 v.setPadding(i.left, i.top, i.right, i.bottom)

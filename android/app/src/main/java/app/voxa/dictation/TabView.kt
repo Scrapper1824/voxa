@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.View
@@ -48,6 +49,14 @@ class TabView(ctx: Context) : View(ctx) {
             duration = 120
             addUpdateListener { handleW = it.animatedValue as Float; invalidate() }
             start()
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // Keep the system back gesture from claiming a drag that starts on the tab (API 29+).
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            systemGestureExclusionRects = listOf(Rect(0, 0, right - left, bottom - top))
         }
     }
 
