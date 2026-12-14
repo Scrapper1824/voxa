@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Voxa" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0b0a0b</item>
+        <item name="android:colorBackground">#0b0a0b</item>
+        <item name="android:statusBarColor">#0b0a0b</item>
+        <item name="android:navigationBarColor">#0b0a0b</item>
+        <item name="android:colorAccent">#ff2e93</item>
+        <item name="android:textColorPrimary">#f7f2f5</item>
+    </style>
+</resources>
