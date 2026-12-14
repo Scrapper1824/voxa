@@ -18,6 +18,8 @@ class Inserter(private val service: AccessibilityService) {
     private var node: AccessibilityNodeInfo? = null
     /** The delayed SET_TEXT recheck, if one is waiting. */
     private var pending: Runnable? = null
+    /** Ends the waiting insert (finish(false)) when [release] cancels its recheck. */
+    private var abortPending: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val clipboard get() = service.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
@@ -41,6 +43,7 @@ class Inserter(private val service: AccessibilityService) {
             if (finished) return
             finished = true
             pending = null
+            abortPending = null
             try {
                 if (ok) {
                     if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -51,7 +54,8 @@ class Inserter(private val service: AccessibilityService) {
                 Log.w("Voxa", "insert finish failed", e)
             } finally {
                 recycle(n)
-                done(ok) // always exactly once, or the controller would stay WORKING
+                // always exactly once, or the controller would stay WORKING
+                try { done(ok) } catch (e: Exception) { Log.w("Voxa", "insert callback failed", e) }
             }
         }
         try {
@@ -84,7 +88,7 @@ class Inserter(private val service: AccessibilityService) {
                         Log.w("Voxa", "insert recheck failed", e)
                         finish(false)
                     }
-                }.also { pending = it }, RECHECK_MS)
+                }.also { pending = it; abortPending = { finish(false) } }, RECHECK_MS)
             }
         } catch (e: Exception) {
             Log.w("Voxa", "insert failed", e)
@@ -135,7 +139,10 @@ class Inserter(private val service: AccessibilityService) {
 
     fun release() {
         pending?.let { main.removeCallbacks(it) }
+        // a cancelled recheck must still finish: copy the text, recycle the node, call done once
+        abortPending?.invoke()
         pending = null
+        abortPending = null
         recycle(node)
         node = null
     }
