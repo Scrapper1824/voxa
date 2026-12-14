@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Voxa shows a small tab when you tap a text field, so you can drag it out and dictate. It types your words into that field. Voxa does not read or store what\'s on your screen.</string>
+</resources>
