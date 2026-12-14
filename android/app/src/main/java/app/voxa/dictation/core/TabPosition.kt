@@ -9,6 +9,14 @@ class TabPosition(initial: Float) {
         fraction += dyPx / screenH
     }
 
+    /** Like [moveBy], but never lets the stored fraction sit below the IME-clamped (shown) position. */
+    fun moveBy(dyPx: Float, screenH: Int, tabH: Int, imeTop: Int?) {
+        moveBy(dyPx, screenH)
+        if (screenH <= 0 || imeTop == null) return
+        val shown = minOf(yPx(screenH, tabH), imeTop - tabH).coerceAtLeast(0)
+        if (shown < yPx(screenH, tabH)) fraction = shown.toFloat() / screenH
+    }
+
     fun yPx(screenH: Int, tabH: Int): Int {
         val maxY = (screenH - tabH).coerceAtLeast(0)
         return (fraction * screenH).toInt().coerceIn(0, maxY)

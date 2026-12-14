@@ -81,7 +81,7 @@ class Recorder {
      * Stops and returns the raw PCM chunks (cheap: no copying), or null if shorter than 0.4 s or
      * nothing was recording. Join them with [join] and encode the WAV with [toWav], both off the main thread.
      */
-    fun stop(): List<ShortArray>? {
+    fun stop(): MutableList<ShortArray>? {
         val s = halt() ?: return null
         val (chunks, total) = synchronized(s) { ArrayList(s.chunks) to s.total }
         if (total < MIN_SAMPLES) return null

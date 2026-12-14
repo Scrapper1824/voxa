@@ -11,10 +11,13 @@ class HallucinationTest {
         assertTrue(Hallucination.isJunk("Claude Code. Claude Code. Claude Code. C 12", hints))
     @Test fun longHintEchoIsJunk() =
         assertTrue(Hallucination.isJunk("Claude Code. Claude Code. Claude Code. Claude Code. Claude Code. C 12", hints))
-    @Test fun thankYouIsJunk() = assertTrue(Hallucination.isJunk("Thank you.", hints))
+    @Test fun thankYouIsReal() = assertFalse(Hallucination.isJunk("Thank you.", hints))
+    @Test fun okayIsReal() = assertFalse(Hallucination.isJunk("Okay", hints))
+    @Test fun thanksIsReal() = assertFalse(Hallucination.isJunk("Thanks", hints))
+    @Test fun oneCharCjkIsReal() = assertFalse(Hallucination.isJunk("好", hints))
+    @Test fun thanksForWatchingIsJunk() = assertTrue(Hallucination.isJunk("Thanks for watching!", hints))
     @Test fun youIsJunk() = assertTrue(Hallucination.isJunk("you", hints))
     @Test fun emptyIsJunk() = assertTrue(Hallucination.isJunk("", hints))
-    @Test fun singleCharIsJunk() = assertTrue(Hallucination.isJunk("a.", hints))
     @Test fun realThanksPasses() = assertFalse(Hallucination.isJunk("Thank you so much for the help.", hints))
     @Test fun realSentenceWithHintsPasses() =
         assertFalse(Hallucination.isJunk("Send the Claude Code update to n8n tomorrow.", hints))

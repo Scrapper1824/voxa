@@ -106,10 +106,12 @@ class DictationController(
         try {
             executor.execute {
                 try {
-                    val samples = Recorder.join(pcm) // joining + encoding up to ~19 MB stays off the main thread
-                    if (!SpeechGate.hasSpeech(samples)) { post { error("Heard nothing") }; return@execute }
+                    var samples: ShortArray? = Recorder.join(pcm) // joining + encoding up to ~19 MB stays off the main thread
+                    pcm.clear() // the joined array is now the only copy of the audio
+                    if (!SpeechGate.hasSpeech(samples!!)) { post { error("Heard nothing") }; return@execute }
                     val client = GroqClient(key)
                     val wav = Recorder.toWav(SpeechGate.trimSilence(samples))
+                    samples = null
                     val raw = Hallucination.stripTrailingEcho(client.transcribe(wav, lang, hint), hintTerms)
                     if (raw.isBlank() || Hallucination.isJunk(raw, hintTerms)) { post { error("Heard nothing") }; return@execute }
                     val res = TextPipeline.process(raw, cfg) { p, big -> client.chat(p, big) }
@@ -122,7 +124,7 @@ class DictationController(
                     }
                 } catch (ex: GroqException) {
                     post { error(ex.message ?: "Groq error") }
-                } catch (ex: Exception) {
+                } catch (ex: Throwable) { // incl. OutOfMemoryError: must not escape the executor thread
                     Log.w("Voxa", "dictation failed", ex)
                     post { error("Something went wrong") }
                 }

@@ -157,7 +157,7 @@ class VoxaAccessibilityService : AccessibilityService() {
                 MotionEvent.ACTION_MOVE -> {
                     when (gesture?.move(e.rawX, e.rawY)) {
                         GestureEvent.Reposition -> {
-                            tabPos.moveBy(e.rawY - lastRawY, screenH)
+                            tabPos.moveBy(e.rawY - lastRawY, screenH, tabH, imeTop)
                             lastRawY = e.rawY
                             repositioned = true
                             val lp = tabParams

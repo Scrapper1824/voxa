@@ -5,8 +5,8 @@ object Hallucination {
     private const val MAX_TRAILING_FRAGMENT = 4
 
     private val SILENCE_PHRASES = setOf(
-        "thank you", "thanks for watching", "thank you for watching", "thanks", "you", "bye",
-        "subtitles by the amara.org community", "please subscribe", "so", "okay",
+        "thanks for watching", "thank you for watching", "you",
+        "subtitles by the amara.org community", "please subscribe", "so",
     )
 
     private val PUNCT = Regex("[^\\p{L}\\p{N}\\s]")
@@ -16,7 +16,8 @@ object Hallucination {
 
     fun isJunk(transcript: String, hintTerms: List<String>): Boolean {
         val t = norm(transcript)
-        if (t.length <= 1) return true
+        // the speech gate already confirmed voiced audio, so short replies ("好", "네", "Okay") are real
+        if (t.isEmpty()) return true
         // amara.org keeps its dot in the stock phrase, so compare a lightly cleaned form too
         val light = transcript.lowercase().trim().trimEnd('.', '!', '?', ',').replace(SPACES, " ")
         if (t in SILENCE_PHRASES || light in SILENCE_PHRASES) return true
