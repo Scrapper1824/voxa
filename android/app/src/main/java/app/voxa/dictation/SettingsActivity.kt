@@ -60,6 +60,17 @@ class SettingsActivity : Activity() {
         }
         scroll.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(scroll)
+        scroll.clipToPadding = false
+        scroll.setOnApplyWindowInsetsListener { v, w ->
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val i = w.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(w.systemWindowInsetLeft, w.systemWindowInsetTop, w.systemWindowInsetRight, w.systemWindowInsetBottom)
+            }
+            w
+        }
 
         root.addView(text("Voxa", 28f, ink, bold = true))
         root.addView(text("Drag the pink tab out and hold to dictate.", 14f, mute))
@@ -142,7 +153,13 @@ class SettingsActivity : Activity() {
     private fun buildChecklist(root: LinearLayout) {
         heading(root, "Setup")
         micStatus = checkRow(root, "Microphone") {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            val ui = getSharedPreferences("voxa_ui", MODE_PRIVATE)
+            if (ui.getBoolean("micAsked", false) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else {
+                ui.edit().putBoolean("micAsked", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            }
         }.also { micFix = it.second }.first
         a11yStatus = checkRow(root, "Accessibility") {
             startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -184,7 +201,8 @@ class SettingsActivity : Activity() {
         heading(root, "Groq key")
         keyField = edit("gsk_\u2026", s.groqKey).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
+            maxLines = 1
+            transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
         }
         onChange(keyField) { s.groqKey = keyField.text.toString().trim(); refreshChecklist() }
         root.addView(keyField, lp(-1, -2))
