@@ -32,4 +32,15 @@ class SpeechGateTest {
         assertFalse(SpeechGate.hasSpeech(599.0, 20))
         assertFalse(SpeechGate.hasSpeech(5000.0, 7))
     }
+
+    @Test fun trimsSilenceKeepingPadding() {
+        val pcm = ShortArray(16000) + sine(3000) + ShortArray(32000)
+        val n = SpeechGate.trimSilence(pcm).size
+        assertTrue("size $n", n in 24000..26400) // ~1.6 s
+    }
+
+    @Test fun trimLeavesSilentInputAlone() {
+        val pcm = ShortArray(16000)
+        assertTrue(SpeechGate.trimSilence(pcm).size == pcm.size)
+    }
 }

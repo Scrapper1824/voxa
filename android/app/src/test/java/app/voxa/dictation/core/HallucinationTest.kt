@@ -20,4 +20,22 @@ class HallucinationTest {
         assertFalse(Hallucination.isJunk("Send the Claude Code update to n8n tomorrow.", hints))
     @Test fun coraPasses() = assertFalse(Hallucination.isJunk("Cora on the.", hints))
     @Test fun singleHintAlonePasses() = assertFalse(Hallucination.isJunk("n8n", hints))
+
+    @Test fun stripsAppendedEcho() = org.junit.Assert.assertEquals(
+        "It needs something to make it look cleaner, if you know what I mean.",
+        Hallucination.stripTrailingEcho(
+            "It needs something to make it look cleaner, if you know what I mean. Claude Code. Claude Code. Claude Code. Claude Code. Claude Code. C 12",
+            hints))
+    @Test fun keepsSingleTrailingHint() = org.junit.Assert.assertEquals(
+        "Send it to Claude Code.", Hallucination.stripTrailingEcho("Send it to Claude Code.", hints))
+    @Test fun stripsRepeatedShortTerm() = org.junit.Assert.assertEquals(
+        "Hello.", Hallucination.stripTrailingEcho("Hello. n8n. n8n. n8n.", hints))
+    @Test fun noHintsUnchanged() = org.junit.Assert.assertEquals(
+        "Hello there. Hello there.", Hallucination.stripTrailingEcho("Hello there. Hello there.", emptyList()))
+
+    @Test fun twoDifferentTermsPass() = assertFalse(Hallucination.isJunk("n8n GoHighLevel", hints))
+    @Test fun sameTermTwiceIsJunk() = assertTrue(Hallucination.isJunk("Claude Code. Claude Code.", hints))
+    @Test fun amaraIsJunk() = assertTrue(Hallucination.isJunk("Subtitles by the Amara.org community.", hints))
+    @Test fun differentTermsNotStripped() = org.junit.Assert.assertEquals(
+        "Ping Claude Code n8n", Hallucination.stripTrailingEcho("Ping Claude Code n8n", hints))
 }

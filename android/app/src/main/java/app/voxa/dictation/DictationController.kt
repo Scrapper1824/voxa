@@ -109,8 +109,8 @@ class DictationController(
                     val samples = Recorder.join(pcm) // joining + encoding up to ~19 MB stays off the main thread
                     if (!SpeechGate.hasSpeech(samples)) { post { error("Heard nothing") }; return@execute }
                     val client = GroqClient(key)
-                    val wav = Recorder.toWav(samples)
-                    val raw = client.transcribe(wav, lang, hint)
+                    val wav = Recorder.toWav(SpeechGate.trimSilence(samples))
+                    val raw = Hallucination.stripTrailingEcho(client.transcribe(wav, lang, hint), hintTerms)
                     if (raw.isBlank() || Hallucination.isJunk(raw, hintTerms)) { post { error("Heard nothing") }; return@execute }
                     val res = TextPipeline.process(raw, cfg) { p, big -> client.chat(p, big) }
                     post {

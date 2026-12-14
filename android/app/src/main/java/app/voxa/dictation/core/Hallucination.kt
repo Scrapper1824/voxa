@@ -23,17 +23,36 @@ object Hallucination {
         return isHintEcho(t, hintTerms)
     }
 
-    /** Only hint terms, at least twice in total, then at most one short trailing fragment. */
+    /**
+     * Removes a trailing run of hint-term repetitions (at least 2, plus an optional short fragment)
+     * that Whisper appends after real speech. Everything before it is kept exactly.
+     */
+    fun stripTrailingEcho(transcript: String, hintTerms: List<String>): String {
+        if (hintTerms.isEmpty()) return transcript
+        var i = 0
+        while (i < transcript.length) {
+            if (i == 0 || transcript[i - 1].isWhitespace()) {
+                if (!transcript[i].isWhitespace() && isHintEcho(norm(transcript.substring(i)), hintTerms)) {
+                    return transcript.substring(0, i).trimEnd()
+                }
+            }
+            i++
+        }
+        return transcript
+    }
+
+    /** Only hint terms, one of them at least twice, then at most one short trailing fragment. */
     private fun isHintEcho(t: String, hintTerms: List<String>): Boolean {
         val terms = hintTerms.map(::norm).filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
         if (terms.isEmpty()) return false
         var rest = t
-        var count = 0
+        val counts = HashMap<String, Int>()
         while (rest.isNotEmpty()) {
             val m = terms.firstOrNull { rest == it || rest.startsWith("$it ") } ?: break
             rest = rest.removePrefix(m).trim()
-            count++
+            counts[m] = (counts[m] ?: 0) + 1
         }
-        return count >= 2 && rest.length <= MAX_TRAILING_FRAGMENT
+        // the same term must repeat; two different terms in a row can be real dictation
+        return (counts.values.maxOrNull() ?: 0) >= 2 && rest.length <= MAX_TRAILING_FRAGMENT
     }
 }
