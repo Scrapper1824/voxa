@@ -2,8 +2,11 @@ package app.voxa.dictation
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.os.Build
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -21,6 +24,10 @@ class VoxaAccessibilityService : AccessibilityService() {
     private var tab: TabView? = null
     private var tabParams: WindowManager.LayoutParams? = null
     private var tabShown = false
+    private var pill: PillView? = null
+    private var controller: DictationController? = null
+    /** Screen y of the keyboard's top edge while an input-method window is visible. */
+    private var imeTop: Int? = null
 
     private var gesture: EdgeGesture? = null
     private var lastRawY = 0f
@@ -37,6 +44,9 @@ class VoxaAccessibilityService : AccessibilityService() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         settings = Settings(this)
         tabPos = TabPosition(settings.tabY)
+        val p = PillView(this) { imeTop }
+        pill = p
+        controller = DictationController(this, settings, p, Recorder(), Inserter(this), ::buzz)
         Log.d("Voxa", "accessibility service connected")
     }
 
@@ -50,12 +60,14 @@ class VoxaAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        try { relayoutTab() } catch (e: Exception) { Log.w("Voxa", "relayout failed", e) }
+        try { relayoutTab(); pill?.relayout() } catch (e: Exception) { Log.w("Voxa", "relayout failed", e) }
     }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        controller?.shutdown()
+        controller = null
         removeTab()
         super.onDestroy()
     }
@@ -64,7 +76,13 @@ class VoxaAccessibilityService : AccessibilityService() {
     private fun evaluateFocus() {
         if (!::wm.isInitialized) return
         val node: AccessibilityNodeInfo? = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        val ime = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        val imeWin = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        val ime = imeWin != null
+        val newImeTop = imeWin?.let { w -> Rect().also { w.getBoundsInScreen(it) }.top }
+        if (newImeTop != imeTop) {
+            imeTop = newImeTop
+            pill?.relayout()
+        }
         val show = if (node == null) false else FocusRules.shouldShowTab(
             editable = node.isEditable,
             password = node.isPassword,
@@ -83,12 +101,13 @@ class VoxaAccessibilityService : AccessibilityService() {
         val lp = WindowManager.LayoutParams(
             tabW, tabH,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.END or Gravity.TOP
             x = 0
-            y = tabPos.yPx(screenH, tabH)
+            y = tabY()
         }
         v.setOnTouchListener { _, e -> onTabTouch(e) }
         wm.addView(v, lp)
@@ -100,14 +119,25 @@ class VoxaAccessibilityService : AccessibilityService() {
     private fun relayoutTab() {
         val lp = tabParams ?: return
         val v = tab ?: return
-        val y = tabPos.yPx(screenH, tabH)
+        val y = tabY()
         if (lp.y != y || lp.width != tabW || lp.height != tabH) {
             lp.y = y; lp.width = tabW; lp.height = tabH
             wm.updateViewLayout(v, lp)
         }
     }
 
+    /** Displayed tab y: the stored fraction, clamped so the tab never covers the keyboard. */
+    private fun tabY(): Int {
+        val y = tabPos.yPx(screenH, tabH)
+        val top = imeTop ?: return y
+        return minOf(y, top - tabH).coerceAtLeast(0)
+    }
+
     private fun removeTab() {
+        // a removed window never delivers its UP/CANCEL, so end the gesture here
+        val g = gesture
+        gesture = null
+        if (g?.recording == true) onGestureEvent(GestureEvent.Cancel)
         val v = tab ?: return
         try { wm.removeView(v) } catch (e: Exception) { Log.w("Voxa", "removeView failed", e) }
         tab = null
@@ -132,7 +162,7 @@ class VoxaAccessibilityService : AccessibilityService() {
                             val lp = tabParams
                             val v = tab
                             if (lp != null && v != null) {
-                                lp.y = tabPos.yPx(screenH, tabH)
+                                lp.y = tabY()
                                 wm.updateViewLayout(v, lp)
                             }
                         }
@@ -156,9 +186,18 @@ class VoxaAccessibilityService : AccessibilityService() {
         return true
     }
 
-    /** Task 5 replaces this body with the recording flow. */
     fun onGestureEvent(e: GestureEvent) {
-        Log.d("Voxa", "gesture $e")
+        try {
+            controller?.onGesture(e)
+        } catch (ex: Exception) {
+            Log.w("Voxa", "gesture $e failed", ex)
+        }
+    }
+
+    private fun buzz() {
+        val c = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+        else HapticFeedbackConstants.LONG_PRESS
+        tab?.performHapticFeedback(c)
     }
 
     companion object {
