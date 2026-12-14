@@ -16,6 +16,8 @@ import app.voxa.dictation.core.Insert
 /** Inserts text into the field that was focused when recording started. Main thread only. */
 class Inserter(private val service: AccessibilityService) {
     private var node: AccessibilityNodeInfo? = null
+    /** The delayed SET_TEXT recheck, if one is waiting. */
+    private var pending: Runnable? = null
     private val main = Handler(Looper.getMainLooper())
     private val clipboard get() = service.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
@@ -38,14 +40,19 @@ class Inserter(private val service: AccessibilityService) {
         fun finish(ok: Boolean) {
             if (finished) return
             finished = true
-            if (ok) {
-                if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    try { n?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
-                    catch (e: Exception) { Log.w("Voxa", "enter failed", e) }
-                }
-            } else copy(text)
-            recycle(n)
-            done(ok)
+            pending = null
+            try {
+                if (ok) {
+                    if (pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        n?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                    }
+                } else copy(text)
+            } catch (e: Exception) {
+                Log.w("Voxa", "insert finish failed", e)
+            } finally {
+                recycle(n)
+                done(ok) // always exactly once, or the controller would stay WORKING
+            }
         }
         try {
             if (n == null || !n.refresh()) { finish(false); return }
@@ -67,7 +74,7 @@ class Inserter(private val service: AccessibilityService) {
             when (Insert.afterSetText(setOk, original, readNow(), plan.newText, recheck = false)) {
                 AfterSet.DONE -> finish(true)
                 AfterSet.PASTE -> pasteOrCopy()
-                AfterSet.RECHECK -> main.postDelayed({
+                AfterSet.RECHECK -> main.postDelayed(Runnable {
                     try {
                         when (Insert.afterSetText(setOk, original, readNow(), plan.newText, recheck = true)) {
                             AfterSet.PASTE -> pasteOrCopy()
@@ -77,7 +84,7 @@ class Inserter(private val service: AccessibilityService) {
                         Log.w("Voxa", "insert recheck failed", e)
                         finish(false)
                     }
-                }, RECHECK_MS)
+                }.also { pending = it }, RECHECK_MS)
             }
         } catch (e: Exception) {
             Log.w("Voxa", "insert failed", e)
@@ -127,6 +134,8 @@ class Inserter(private val service: AccessibilityService) {
     }
 
     fun release() {
+        pending?.let { main.removeCallbacks(it) }
+        pending = null
         recycle(node)
         node = null
     }
