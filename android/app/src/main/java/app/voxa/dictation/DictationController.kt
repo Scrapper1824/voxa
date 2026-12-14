@@ -9,7 +9,9 @@ import android.os.SystemClock
 import android.util.Log
 import app.voxa.dictation.core.GestureEvent
 import app.voxa.dictation.core.GroqException
+import app.voxa.dictation.core.Hallucination
 import app.voxa.dictation.core.LockTimer
+import app.voxa.dictation.core.SpeechGate
 import app.voxa.dictation.core.TextPipeline
 import app.voxa.dictation.core.TranscriptionHint
 import java.util.concurrent.ExecutorService
@@ -99,14 +101,17 @@ class DictationController(
         val key = settings.groqKey
         val lang = settings.lang
         val hint = TranscriptionHint.from(settings.dict)
+        val hintTerms = settings.dict.map { it.to }
         val cfg = settings.pipelineConfig()
         try {
             executor.execute {
                 try {
+                    val samples = Recorder.join(pcm) // joining + encoding up to ~19 MB stays off the main thread
+                    if (!SpeechGate.hasSpeech(samples)) { post { error("Heard nothing") }; return@execute }
                     val client = GroqClient(key)
-                    val wav = Recorder.toWav(pcm) // joining + encoding up to ~19 MB stays off the main thread
+                    val wav = Recorder.toWav(samples)
                     val raw = client.transcribe(wav, lang, hint)
-                    if (raw.isBlank()) { post { error("Heard nothing") }; return@execute }
+                    if (raw.isBlank() || Hallucination.isJunk(raw, hintTerms)) { post { error("Heard nothing") }; return@execute }
                     val res = TextPipeline.process(raw, cfg) { p, big -> client.chat(p, big) }
                     post {
                         if (res.text.isEmpty() && !res.pressEnter) { error("Heard nothing"); return@post }

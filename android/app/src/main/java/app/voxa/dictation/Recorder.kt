@@ -107,12 +107,15 @@ class Recorder {
         private const val CHUNK = 800 // 50 ms
         private const val MIN_SAMPLES = (RATE * 0.4).toInt()
 
-        /** Joins the chunks from [stop] into a WAV. Call off the main thread. */
-        fun toWav(chunks: List<ShortArray>): ByteArray {
+        /** Encodes PCM from [join] as a WAV. Call off the main thread. */
+        fun toWav(pcm: ShortArray): ByteArray = Wav.encode(pcm, RATE)
+
+        /** Joins the chunks from [stop] into one buffer. Call off the main thread. */
+        fun join(chunks: List<ShortArray>): ShortArray {
             val pcm = ShortArray(chunks.sumOf { it.size })
             var o = 0
             for (c in chunks) { c.copyInto(pcm, o); o += c.size }
-            return Wav.encode(pcm, RATE)
+            return pcm
         }
     }
 }
