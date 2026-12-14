@@ -36,4 +36,19 @@ class GroqParseTest {
         assertEquals("oops", GroqParse.errorMessage(500, """{"error":{"message":"oops"}}"""))
         assertEquals("Groq error 500", GroqParse.errorMessage(500, "<html>"))
     }
+
+    @Test
+    fun chatTextNullContent() {
+        try {
+            GroqParse.chatText("""{"choices":[{"message":{"content":null}}]}""")
+            fail()
+        } catch (e: GroqException) {
+            assertEquals("empty reply", e.message)
+        }
+    }
+
+    @Test
+    fun nullErrorMessage() {
+        assertEquals("Groq error 500", GroqParse.errorMessage(500, """{"error":{"message":null}}"""))
+    }
 }
