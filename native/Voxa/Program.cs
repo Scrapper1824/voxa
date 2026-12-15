@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -6,6 +7,8 @@ namespace Voxa
 {
     static class Program
     {
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main()
         {
@@ -17,6 +20,7 @@ namespace Voxa
                     try { EventWaitHandle.OpenExisting("VoxaNative.Show").Set(); } catch { }
                     return;
                 }
+                SetProcessDPIAware(); // as the overlay process did; the pill scales itself by DPI
                 var show = new EventWaitHandle(false, EventResetMode.AutoReset, "VoxaNative.Show");
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);

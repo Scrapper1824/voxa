@@ -1,11 +1,15 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace Voxa
 {
-    /// <summary>Tray icon and menu. Later tasks add a Dictation controller owned here.</summary>
+    /// <summary>Tray icon and menu. Owns the Dictation controller; the tooltip and icon follow its phase.</summary>
     public class TrayApp : ApplicationContext
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -13,8 +17,12 @@ namespace Voxa
         readonly Store store;
         readonly NotifyIcon tray;
         readonly ToolStripMenuItem startup;
+        readonly Dictation dictation;
+        readonly Icon idleIcon, recIcon, busyIcon;
+        int configPosted; bool quitting;
 
         public Store Store => store;
+        public Dictation Dictation => dictation;
 
         public TrayApp(Store store)
         {
@@ -34,6 +42,70 @@ namespace Voxa
                 Visible = true,
             };
             tray.DoubleClick += (s, e) => ShowSettings();
+
+            if (!(SynchronizationContext.Current is WindowsFormsSynchronizationContext))
+                SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            idleIcon = tray.Icon;
+            recIcon = Badge(idleIcon, Color.FromArgb(255, 255, 46, 147));
+            busyIcon = Badge(idleIcon, Color.FromArgb(255, 150, 150, 145));
+            dictation = new Dictation(store);
+            dictation.PhaseChanged += p => UpdateTray();
+            dictation.Toast += m => Balloon(m);
+            dictation.Notify += m => Balloon(m);
+            dictation.OpenSettingsRequested += ShowSettings;
+            dictation.Start();
+            var ui = SynchronizationContext.Current;
+            store.Changed += () =>
+            {
+                // Coalesce bursts (a dictation adds history and usage) into one config check on the UI thread.
+                if (Interlocked.Exchange(ref configPosted, 1) == 1) return;
+                ui.Post(_ => { Interlocked.Exchange(ref configPosted, 0); if (quitting) return; dictation.ApplyConfig(); UpdateTray(); }, null);
+            };
+            UpdateTray();
+        }
+
+        void UpdateTray()
+        {
+            var p = dictation.Phase;
+            tray.Icon = p == Dictation.Rec ? recIcon : p == Dictation.Busy ? busyIcon : idleIcon;
+            string text;
+            if (p == Dictation.Rec) text = "Listening — press your hotkey to finish";
+            else
+            {
+                var id = store.GetCfg<string>("mode");
+                text = "Voxa · " + (Pipeline.Modes.FirstOrDefault(m => m.Id == id)?.Name ?? "");
+            }
+            tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+        }
+
+        void Balloon(string m)
+        {
+            if (quitting || string.IsNullOrEmpty(m)) return;
+            tray.ShowBalloonTip(4000, "Voxa", m, ToolTipIcon.None);
+        }
+
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+        /// <summary>The tray icon with a coloured dot in the lower right (recording / working).</summary>
+        static Icon Badge(Icon baseIcon, Color dot)
+        {
+            var sz = SystemInformation.SmallIconSize;
+            using (var src = new Icon(baseIcon, sz))
+            using (var b = new Bitmap(sz.Width, sz.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(b))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.DrawIcon(src, new Rectangle(0, 0, sz.Width, sz.Height));
+                    float d = sz.Width * 0.5f, x = sz.Width - d, y = sz.Height - d;
+                    using (var ring = new SolidBrush(Color.FromArgb(255, 17, 17, 16))) g.FillEllipse(ring, x - 1, y - 1, d + 1, d + 1);
+                    using (var br = new SolidBrush(dot)) g.FillEllipse(br, x, y, d - 1, d - 1);
+                }
+                var h = b.GetHicon();
+                var ic = (Icon)Icon.FromHandle(h).Clone();
+                DestroyIcon(h);
+                return ic;
+            }
         }
 
         static Icon LoadIcon()
@@ -66,6 +138,8 @@ namespace Voxa
 
         void Quit()
         {
+            quitting = true;
+            dictation.Dispose();
             tray.Visible = false;
             tray.Dispose();
             store.SaveNow();
