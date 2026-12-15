@@ -31,7 +31,7 @@ namespace Voxa
         readonly System.Windows.Forms.Timer holdTimer = new System.Windows.Forms.Timer { Interval = 100 };
         readonly System.Windows.Forms.Timer capTimer = new System.Windows.Forms.Timer { Interval = ToggleCapMs };
         string phase = Idle;
-        bool holdSkip, disposed, shuttingDown;
+        bool holdSkip, disposed, shuttingDown, holdPaused;
         string lastHotkey; // the cfg.hotkey last tried, so a failure is reported once per change
         readonly int uiThread;
         Task pending = Task.CompletedTask;
@@ -80,9 +80,21 @@ namespace Voxa
         public void ApplyConfig()
         {
             var k = HoldVks();
-            if (!k.SequenceEqual(keys)) { keys = k; hook.SetKeys(k); Log.Write("talk key set to " + string.Join("+", store.GetCfg<string[]>("holdKeys") ?? new string[0])); }
+            if (!k.SequenceEqual(keys)) { keys = k; if (!holdPaused) hook.SetKeys(k); Log.Write("talk key set to " + string.Join("+", store.GetCfg<string[]>("holdKeys") ?? new string[0])); }
             var hk = store.GetCfg<string>("hotkey") ?? "";
-            if (hk != lastHotkey) RegisterHotkey();
+            if (hk != lastHotkey && !holdPaused) RegisterHotkey();
+        }
+
+        /// <summary>
+        /// While the settings page captures a new talk key: the hook stops watching (and swallowing) the old
+        /// key and the toggle hotkey is released, so pressing them only reaches the page. UI thread.
+        /// </summary>
+        public void PauseHold(bool on)
+        {
+            if (disposed || holdPaused == on) return;
+            holdPaused = on;
+            if (on) { hook.SetKeys(new int[0]); hotkey.Unregister(); Log.Write("talk key paused while a new one is picked"); }
+            else { hook.SetKeys(keys); RegisterHotkey(); Log.Write("talk key resumed"); }
         }
 
         void RegisterHotkey()

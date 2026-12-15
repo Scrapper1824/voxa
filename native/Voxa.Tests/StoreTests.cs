@@ -135,4 +135,36 @@ public class StoreTests : IDisposable
         Assert.True(s.GetCfg<bool>("hands"));
         Assert.Null(s.GetCfg<string>("nope"));
     }
+
+    [Fact]
+    public void SetDictAndSetSnipEditOneField()
+    {
+        var s = new Store(P); s.Load();
+        s.Patch("setDict", JObject.Parse("{\"index\":1,\"key\":\"to\",\"value\":\"N8N\"}"));
+        Assert.Equal("N8N", (string)s.Snapshot()["dict"][1]["to"]);
+        Assert.Equal("n eight n", (string)s.Snapshot()["dict"][1]["from"]);
+        s.Patch("setSnip", JObject.Parse("{\"index\":0,\"key\":\"trigger\",\"value\":\"my link\"}"));
+        Assert.Equal("my link", (string)s.Snapshot()["snips"][0]["trigger"]);
+        int changed = 0; s.Changed += () => changed++;
+        s.Patch("setDict", JObject.Parse("{\"index\":1,\"key\":\"evil\",\"value\":\"x\"}"));
+        s.Patch("setDict", JObject.Parse("{\"index\":9,\"key\":\"to\",\"value\":\"x\"}"));
+        s.Patch("setSnip", JObject.Parse("{\"index\":0,\"key\":\"from\",\"value\":\"x\"}"));
+        Assert.Equal(0, changed);
+        Assert.Null(s.Snapshot()["dict"][1]["evil"]);
+    }
+
+    [Fact]
+    public void RemoveHistByTimestamp()
+    {
+        var s = new Store(P); s.Load();
+        s.AddHistory(new JObject { ["t"] = 100L, ["out"] = "a" });
+        s.AddHistory(new JObject { ["t"] = 200L, ["out"] = "b" });
+        s.Patch("removeHist", JObject.Parse("{\"t\":100}"));
+        var h = (JArray)s.Snapshot()["hist"];
+        Assert.Single(h);
+        Assert.Equal("b", (string)h[0]["out"]);
+        s.Patch("removeHist", JObject.Parse("{\"t\":999}"));
+        s.Patch("removeHist", JObject.Parse("{\"t\":\"200\"}"));
+        Assert.Single((JArray)s.Snapshot()["hist"]);
+    }
 }

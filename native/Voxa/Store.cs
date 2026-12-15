@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
@@ -158,13 +159,38 @@ namespace Voxa
                     case "removeDict": if (!RemoveAt(Arr("dict"), ToInt(arg["index"]))) return false; break;
                     case "addSnip": Arr("snips").Insert(0, new JObject { ["trigger"] = (string)arg["trigger"], ["text"] = (string)arg["text"] }); break;
                     case "removeSnip": if (!RemoveAt(Arr("snips"), ToInt(arg["index"]))) return false; break;
+                    case "setDict": if (!SetField(Arr("dict"), arg, "from", "to")) return false; break;
+                    case "setSnip": if (!SetField(Arr("snips"), arg, "trigger", "text")) return false; break;
+                    case "removeHist":
+                        {
+                            // By timestamp, not index: a dictation can add an entry while the page is open.
+                            var t = arg["t"];
+                            if (t == null || (t.Type != JTokenType.Integer && t.Type != JTokenType.Float)) return false;
+                            var a = Arr("hist");
+                            double want = (double)t;
+                            var hit = a.FirstOrDefault(h => h is JObject o && IsNum(o["t"]) && (double)o["t"] == want);
+                            if (hit == null) return false;
+                            a.Remove(hit);
+                            break;
+                        }
                     case "clearHistory": Data["hist"] = new JArray(); break;
                     default: Log.Write("Store.Patch: unknown op " + op); return false;
                 }
                 return true;
         }
 
-        static int ToInt(JToken t) { if (t == null || (t.Type != JTokenType.Integer && t.Type != JTokenType.Float)) return -1; return (int)t; }
+        static bool IsNum(JToken t) => t != null && (t.Type == JTokenType.Integer || t.Type == JTokenType.Float);
+        static int ToInt(JToken t) { if (!IsNum(t)) return -1; return (int)t; }
+
+        /// <summary>{index, key, value}: edits one field of a dict or snippet row; only the two named keys are allowed.</summary>
+        static bool SetField(JArray a, JToken arg, string k1, string k2)
+        {
+            int i = ToInt(arg["index"]);
+            var k = (string)arg["key"];
+            if (i < 0 || i >= a.Count || !(a[i] is JObject row) || (k != k1 && k != k2)) return false;
+            row[k] = (string)arg["value"] ?? "";
+            return true;
+        }
         static bool RemoveAt(JArray a, int i) { if (i < 0 || i >= a.Count) return false; a.RemoveAt(i); return true; }
 
         public void AddHistory(JObject h)
