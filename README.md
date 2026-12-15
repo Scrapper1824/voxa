@@ -25,14 +25,14 @@ The script builds a Release build, installs to `%LOCALAPPDATA%\Programs\VoxaNati
 
 **First use**
 
-1. Open **Voxa** from the tray icon (right-click, *Open Voxa*; or double-click it).
+1. Open **Voxa** from the tray icon (right-click, *Open Voxa*).
 2. **Paste a free Groq key** into Settings. Get one at [console.groq.com/keys](https://console.groq.com/keys).
 3. **Pick your talk key.** Click the Talk key box and press the key you want. That key stops typing while it's bound, so choose one you never use.
 4. **Hold the key, speak, release.** Your text pastes at the blinking cursor. Ctrl+Shift+Space toggles hands-free.
 
 **Tray menu:** *Open Voxa*, *Start with Windows* (adds or removes a `VoxaNative` entry under the current user's Run key), *Quit*. Closing the settings window keeps Voxa running in the tray. Starting Voxa a second time just opens the settings window.
 
-**Settings window:** style, language, mic, talk key, dictionary, snippets and history. It exists only while it is open, so Voxa idles at a small memory footprint.
+**Settings window:** the page for your key, style, dictionary, snippets and history. It exists only while it is open, so Voxa idles at a small memory footprint.
 
 **Your data** is in `%USERPROFILE%\.voxa\voxa-data.json` (settings, history, dictionary, snippets, usage). Installing and uninstalling never touch it. Back it up by copying that file.
 
