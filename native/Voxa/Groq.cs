@@ -93,17 +93,27 @@ namespace Voxa
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Fail(model); throw new VoxaException("bad reply from Groq"); }
             catch (HttpRequestException) { Fail(model); throw new VoxaException("bad reply from Groq"); }
 
-            JObject j;
-            try { j = JObject.Parse(body); }
+            JToken j;
+            try { j = JsonConvert.DeserializeObject<JToken>(body, ParseSettings); }
             catch (JsonException) { Fail(model); throw new VoxaException("bad reply from Groq"); }
-            var t = (string)j.SelectToken("choices[0].message.content");
+            if (j == null || j.Type == JTokenType.Null) { Fail(model); throw new VoxaException("bad reply from Groq"); }
+            var t = Str(j as JObject, "choices[0].message.content"); // non-string content counts as empty
             if (string.IsNullOrEmpty(t))
             {
                 Fail(model);
-                var em = (string)j.SelectToken("error.message");
+                var em = Str(j as JObject, "error.message");
                 throw new VoxaException(string.IsNullOrEmpty(em) ? "empty reply" : em);
             }
             return t.Trim();
+        }
+
+        // DateParseHandling.None keeps ISO-date-looking strings as written (JObject.Parse would reformat them).
+        static readonly JsonSerializerSettings ParseSettings = new JsonSerializerSettings { DateParseHandling = DateParseHandling.None };
+
+        static string Str(JObject o, string path)
+        {
+            var v = o?.SelectToken(path);
+            return v != null && v.Type == JTokenType.String ? (string)v : null;
         }
 
         void Fail(string model) { int f; _fails.TryGetValue(model, out f); _fails[model] = f + 1; }

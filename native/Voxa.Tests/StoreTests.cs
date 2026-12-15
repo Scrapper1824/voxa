@@ -25,6 +25,18 @@ public class StoreTests : IDisposable
     }
 
     [Fact]
+    public void DateLikeStringsSurviveLoadAndSave()
+    {
+        const string raw = "{\"cfg\":{},\"hist\":[{\"out\":\"2026-12-14T10:00:00.000Z\",\"raw\":\"2026-12-14T10:00:00\"}],\"dict\":[],\"snips\":[],\"use\":[]}";
+        File.WriteAllText(P, raw);
+        var s = new Store(P); s.Load();
+        s.SaveNow();
+        var text = File.ReadAllText(P);
+        Assert.Contains("\"2026-12-14T10:00:00.000Z\"", text);
+        Assert.Contains("\"2026-12-14T10:00:00\"", text);
+    }
+
+    [Fact]
     public void FillsMissingCfgDefaults()
     {
         var s = new Store(P); s.Load();

@@ -81,7 +81,7 @@ namespace Voxa
                     if (File.Exists(path))
                     {
                         JObject o;
-                        try { o = JObject.Parse(File.ReadAllText(path, Encoding.UTF8)); }
+                        try { o = JsonConvert.DeserializeObject<JObject>(File.ReadAllText(path, Encoding.UTF8), new JsonSerializerSettings { DateParseHandling = DateParseHandling.None }) ?? throw new JsonException("empty"); }
                         catch (Exception e)
                         {
                             var bad = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");

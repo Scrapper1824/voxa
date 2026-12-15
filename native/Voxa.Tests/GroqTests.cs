@@ -105,6 +105,34 @@ namespace Voxa.Tests
             Assert.Equal("empty reply", (await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", true, CancellationToken.None))).Message);
         }
 
+        [Fact]
+        public async Task ChatKeepsDateLikeReplyUnchanged()
+        {
+            var h = new FakeHandler { Reply = r => Json("{\"choices\":[{\"message\":{\"content\":\"2026-12-14T10:00:00\"}}]}") };
+            Assert.Equal("2026-12-14T10:00:00", await new Groq(() => Key, h).Chat("p", true, CancellationToken.None));
+        }
+
+        [Theory]
+        [InlineData("123")]
+        [InlineData("{\"a\":1}")]
+        [InlineData("[\"x\"]")]
+        [InlineData("true")]
+        public async Task ChatNonStringContentIsEmptyReply(string content)
+        {
+            var h = new FakeHandler { Reply = r => Json("{\"choices\":[{\"message\":{\"content\":" + content + "}}]}") };
+            var e = await Assert.ThrowsAsync<VoxaException>(() => new Groq(() => Key, h).Chat("p", true, CancellationToken.None));
+            Assert.Equal("empty reply", e.Message);
+        }
+
+        [Fact]
+        public async Task ChatNonObjectBodyIsEmptyReply()
+        {
+            // JS: JSON.parse succeeds, j.choices is undefined, so "empty reply".
+            var h = new FakeHandler { Reply = r => Json("[1,2]") };
+            var e = await Assert.ThrowsAsync<VoxaException>(() => new Groq(() => Key, h).Chat("p", true, CancellationToken.None));
+            Assert.Equal("empty reply", e.Message);
+        }
+
         [Theory]
         [InlineData("")]
         [InlineData("short")]
