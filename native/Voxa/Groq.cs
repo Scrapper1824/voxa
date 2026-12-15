@@ -40,7 +40,9 @@ namespace Voxa
 
         public Groq(Func<string> key, HttpMessageHandler handler = null)
         {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            // net48 defaults to SystemDefault (the OS picks TLS 1.2 or 1.3); only force 1.2 on when that is not the case.
+            if (ServicePointManager.SecurityProtocol != SecurityProtocolType.SystemDefault)
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             _key = key;
             _http = handler == null ? new HttpClient() : new HttpClient(handler);
             _http.Timeout = Timeout.InfiniteTimeSpan; // per-call timeouts below

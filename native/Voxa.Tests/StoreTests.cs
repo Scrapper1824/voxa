@@ -37,6 +37,24 @@ public class StoreTests : IDisposable
     }
 
     [Fact]
+    public void NonObjectCfgKeepsDefaults()
+    {
+        File.WriteAllText(P, "{\"cfg\":null,\"hist\":[],\"dict\":[],\"snips\":[],\"use\":[]}");
+        var s = new Store(P); s.Load();
+        Assert.Equal("clean", s.GetCfg<string>("mode"));
+    }
+
+    [Fact]
+    public void AddUsageDropsEntriesOlderThan24h()
+    {
+        File.WriteAllText(P, "{\"cfg\":{},\"hist\":[],\"dict\":[],\"snips\":[],\"use\":[{\"t\":1000,\"secs\":1},{\"t\":90000000,\"secs\":2},{\"t\":\"x\",\"secs\":3}]}");
+        var s = new Store(P); s.Load();
+        s.AddUsage(90000000 + 3600000, 4);
+        var use = (JArray)s.Snapshot()["use"];
+        Assert.Equal(new long[] { 90000000, 93600000 }, use.Select(u => (long)u["t"]).ToArray());
+    }
+
+    [Fact]
     public void FillsMissingCfgDefaults()
     {
         var s = new Store(P); s.Load();

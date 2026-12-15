@@ -97,7 +97,7 @@ namespace Voxa
                                 var cfg = (JObject)d["cfg"];
                                 foreach (var cp in c.Properties()) cfg[cp.Name] = cp.Value.DeepClone();
                             }
-                            else if ((p.Name == "hist" || p.Name == "dict" || p.Name == "snips" || p.Name == "use") && !(p.Value is JArray)) { }
+                            else if (p.Name == "cfg" || ((p.Name == "hist" || p.Name == "dict" || p.Name == "snips" || p.Name == "use") && !(p.Value is JArray))) { } // wrong shape: keep the defaults
                             else d[p.Name] = p.Value.DeepClone();
                         }
                     }
@@ -210,7 +210,8 @@ namespace Voxa
             {
                 var a = Arr("use");
                 a.Add(new JObject { ["t"] = t, ["secs"] = secs });
-                var sorted = new JArray(System.Linq.Enumerable.OrderBy(a, x => (long)x["t"]));
+                // Only the last 24 h are shown (renderUsage), so older entries are dropped, as the JS did.
+                var sorted = new JArray(a.Where(x => x is JObject o && IsNum(o["t"]) && (double)o["t"] > t - 86400000d).OrderBy(x => (long)x["t"]));
                 Data["use"] = sorted;
             }
             Touched();

@@ -149,6 +149,8 @@ namespace Voxa
                     break;
                 case HoldEvent.Lock:
                     Log.Write("hands-free");
+                    // A double tap while busy: nothing is recording, so the lock must not eat the next press.
+                    if (phase != Rec) { holdSkip = false; ResetHold(); }
                     break;
                 case HoldEvent.Stop:
                     Log.Write("key released");

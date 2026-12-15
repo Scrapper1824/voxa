@@ -165,6 +165,7 @@ namespace Voxa
             Drain(requeue: false);
             short[] r;
             lock (pcm) r = pcm.ToArray();
+            pcm = null; // don't keep the last take in memory while idle
             Cleanup();
             level = 0f;
             return r;
