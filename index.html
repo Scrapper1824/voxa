@@ -664,7 +664,7 @@ async function holdProcess(out){phase='busy';ui();const t1=performance.now();
  try{const sz=(await D.fs.stat(out)).size,secs=Math.max(0,(sz-44)/32000);log('recorded '+secs.toFixed(1)+'s');
   if(secs<.4){phase='idle';ui();return}
   const raw=await transcribe({path:out,secs});log('heard in '+Math.round(performance.now()-t1)+' ms: '+raw);
-  if(!raw){phase='idle';ui();toast('Heard nothing. Check your microphone.');return}
+  if(!raw){phase='idle';ui();toast('Heard nothing.');return}
   await finish(raw,secs,t1)}
  catch(e){console.error(e);phase='idle';ui();toast('Something went wrong: '+(e.message||e))}}
 async function nativeMic(){const sp=dir+'/rec.ps1',out=wp(dir+'/native.wav');await D.fs.writeFile(sp,PS1,'utf8');try{await D.fs.rm(out,{force:true})}catch{}
@@ -687,7 +687,38 @@ function toWav(chunks,rate){const len=chunks.reduce((a,c)=>a+c.length,0),all=new
  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
  new Uint8Array(b,44).set(new Uint8Array(pcm.buffer));return {bytes:new Uint8Array(b),secs:n/16000}}
 const wp=p=>isWin()?p.replace(/\//g,'\\'):p;
-async function transcribe(wav){const c=st.cfg;let f=wav.path;if(!f){f=dir+'/rec.wav';await D.fs.writeFile(f,wav.bytes)}
+/* ---------- silence gate + hallucination filter (same rules as the Android app) ---------- */
+function wavPcm(b){const v=new DataView(b.buffer,b.byteOffset,b.byteLength);let p=12;
+ while(p+8<=b.length){const id=String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3]),n=v.getUint32(p+4,true);
+  if(id==='data'){const len=Math.min(n,b.length-p-8)>>1,pcm=new Int16Array(len);for(let i=0;i<len;i++)pcm[i]=v.getInt16(p+8+i*2,true);return pcm}
+  p+=8+n+(n&1)}
+ return new Int16Array(0)}
+const FRAME=480,PEAK_MIN=600,VOICED_MIN=400,VOICED_FRAMES=8,PAD=4800;
+function frameRms(pcm,s){let sum=0;for(let j=s;j<s+FRAME;j++)sum+=pcm[j]*pcm[j];return Math.sqrt(sum/FRAME)}
+function speechStats(pcm){let max=0,voiced=0,first=-1,last=-1;
+ for(let i=0;i+FRAME<=pcm.length;i+=FRAME){const r=frameRms(pcm,i);if(r>max)max=r;if(r>=VOICED_MIN){voiced++;if(first<0)first=i;last=i+FRAME}}
+ return {max,voiced,first,last,speech:max>=PEAK_MIN&&voiced>=VOICED_FRAMES}}
+function pcmWav(pcm){const n=pcm.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(p,s)=>{for(let i=0;i<s.length;i++)v.setUint8(p+i,s.charCodeAt(i))};
+ w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+ for(let i=0;i<n;i++)v.setInt16(44+i*2,pcm[i],true);return new Uint8Array(b)}
+const SILENCE_PHRASES=new Set(['thanks for watching','thank you for watching','you','subtitles by the amara.org community','please subscribe','so']);
+const hnorm=s=>s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
+function isHintEcho(t,hints){const terms=[...new Set(hints.map(hnorm).filter(Boolean))].sort((a,b)=>b.length-a.length);if(!terms.length)return false;
+ let rest=t;const counts={};
+ while(rest){const m=terms.find(x=>rest===x||rest.startsWith(x+' '));if(!m)break;rest=rest.slice(m.length).trim();counts[m]=(counts[m]||0)+1}
+ return Math.max(0,...Object.values(counts))>=2&&rest.length<=4}
+function isJunk(s,hints){const t=hnorm(s);if(!t)return true;
+ const light=s.toLowerCase().trim().replace(/[.!?,]+$/,'').replace(/\s+/g,' ');
+ return SILENCE_PHRASES.has(t)||SILENCE_PHRASES.has(light)||isHintEcho(t,hints)}
+function stripTrailingEcho(s,hints){if(!hints.length)return s;
+ for(let i=0;i<s.length;i++){if((i===0||/\s/.test(s[i-1]))&&!/\s/.test(s[i])&&isHintEcho(hnorm(s.slice(i)),hints))return s.slice(0,i).trimEnd()}
+ return s}
+async function transcribe(wav){const c=st.cfg,hints=st.dict.map(d=>d.to);let bytes=wav.bytes;if(!bytes)bytes=await D.fs.readFile(wav.path);
+ const pcm=wavPcm(bytes),sp=speechStats(pcm);log('speech check: loudest '+Math.round(sp.max)+', voiced frames '+sp.voiced);
+ if(!sp.speech){log('no speech, not sent');return ''}
+ const from=Math.max(0,sp.first-PAD),to=Math.min(pcm.length,sp.last+PAD);const f=dir+'/rec.wav';await D.fs.writeFile(f,pcmWav(pcm.subarray(from,to)));
+ let out=await rawTranscribe(f,c);out=stripTrailingEcho(out,hints);if(isJunk(out,hints)){log('dropped made-up text: '+out);return ''}return out}
+async function rawTranscribe(f,c){
  if(c.engine==='groq'){const hint=st.dict.map(d=>d.to).join(', ').replace(/[^\w ,.\-]/g,'').slice(0,400);
   const lang=c.lang!=='auto'?` -F "language=${c.lang}"`:'';
   const cmd=`curl -s -S -X POST https://api.groq.com/openai/v1/audio/transcriptions -H "Authorization: Bearer ${c.groqKey}" -F "model=whisper-large-v3-turbo" -F "response_format=text"${lang} -F "prompt=${hint}" -F "file=@${wp(f)}"`;
