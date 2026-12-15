@@ -4,6 +4,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -136,12 +137,21 @@ namespace Voxa
             catch (Exception e) { Log.Write("Startup toggle failed: " + e.GetType().Name); }
         }
 
-        void Quit()
+        async void Quit()
         {
+            if (quitting) return;
             quitting = true;
+            // Let a dictation that is being processed finish (bounded), so its history is saved below.
+            var pending = dictation.BeginShutdown();
+            if (!pending.IsCompleted)
+            {
+                Log.Write("quit: waiting for the current dictation");
+                await Task.WhenAny(pending, Task.Delay(10000));
+            }
             dictation.Dispose();
             tray.Visible = false;
             tray.Dispose();
+            recIcon.Dispose(); busyIcon.Dispose();
             store.SaveNow();
             ExitThread();
         }

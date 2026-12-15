@@ -82,6 +82,30 @@ namespace Voxa.Tests
         }
 
         [Fact]
+        public void ResetAfterLockLetsTheNextHoldRecord()
+        {
+            var h = new HoldLogic();
+            Assert.Equal(HoldEvent.Start, h.Step(true, 0, true));
+            Assert.Equal(HoldEvent.Stop, h.Step(false, 100, true));
+            Assert.Equal(HoldEvent.Start, h.Step(true, 300, true));
+            Assert.Equal(HoldEvent.Lock, h.Step(false, 400, true));
+            h.Reset(); // stopped by the hotkey, not the talk key
+            Assert.False(h.Locked); Assert.False(h.On);
+            Assert.Equal(HoldEvent.Start, h.Step(true, 5000, true));
+            Assert.Equal(HoldEvent.Stop, h.Step(false, 6000, true));
+        }
+
+        [Fact]
+        public void ResetWhileHeldIgnoresTheRelease()
+        {
+            var h = new HoldLogic();
+            Assert.Equal(HoldEvent.Start, h.Step(true, 0, true));
+            h.Reset(); // e.g. the microphone failed to open
+            Assert.Equal(HoldEvent.None, h.Step(false, 1000, true));
+            Assert.Equal(HoldEvent.Start, h.Step(true, 2000, true));
+        }
+
+        [Fact]
         public void HoldIsNotCapped()
         {
             var h = new HoldLogic();

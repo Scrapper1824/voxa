@@ -31,7 +31,10 @@ namespace Voxa
         readonly System.Windows.Forms.Timer holdTimer = new System.Windows.Forms.Timer { Interval = 100 };
         readonly System.Windows.Forms.Timer capTimer = new System.Windows.Forms.Timer { Interval = ToggleCapMs };
         string phase = Idle;
-        bool holdSkip, disposed;
+        bool holdSkip, disposed, shuttingDown;
+        string lastHotkey; // the cfg.hotkey last tried, so a failure is reported once per change
+        readonly int uiThread;
+        Task pending = Task.CompletedTask;
         int[] keys = new int[0];
 
         /// <summary>"idle", "rec" or "busy". Raised on the UI thread.</summary>
@@ -53,6 +56,7 @@ namespace Voxa
         {
             this.store = store;
             ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Dictation must be created on the UI thread");
+            uiThread = Thread.CurrentThread.ManagedThreadId;
             this.groq = groq ?? new Groq(() => store.GetCfg<string>("groqKey"));
             overlay.LevelSource = () => rec.Level;
             holdTimer.Tick += (s, e) => HoldTick();
@@ -78,14 +82,19 @@ namespace Voxa
             var k = HoldVks();
             if (!k.SequenceEqual(keys)) { keys = k; hook.SetKeys(k); Log.Write("talk key set to " + string.Join("+", store.GetCfg<string[]>("holdKeys") ?? new string[0])); }
             var hk = store.GetCfg<string>("hotkey") ?? "";
-            if (hk != hotkey.Current) RegisterHotkey();
+            if (hk != lastHotkey) RegisterHotkey();
         }
 
         void RegisterHotkey()
         {
             var hk = store.GetCfg<string>("hotkey") ?? "";
+            lastHotkey = hk;
             if (hk.Length == 0) { hotkey.Unregister(); return; }
-            if (!hotkey.Register(hk)) Say("That hotkey is taken. Try another in Settings.");
+            switch (hotkey.Register(hk))
+            {
+                case HotkeyResult.Taken: Say("That hotkey is taken. Try another in Settings."); break;
+                case HotkeyResult.Invalid: Say("Hotkey not set: \"" + hk + "\" is not a valid shortcut"); break;
+            }
         }
 
         void Say(string m) { Log.Write(m); if (!disposed) Toast?.Invoke(m); }
@@ -102,7 +111,7 @@ namespace Voxa
 
         void OnKey(bool a, int now)
         {
-            if (disposed) return;
+            if (disposed || shuttingDown) return;
             Handle(hold.Step(a, now, Hands));
         }
 
@@ -143,8 +152,8 @@ namespace Voxa
         /// <summary>Starts a hands-free recording if idle, stops it if recording, ignored while busy. Any thread.</summary>
         public void Toggle()
         {
-            if (SynchronizationContext.Current != ui) { ui.Post(_ => Toggle(), null); return; }
-            if (disposed || phase == Busy) return;
+            if (Thread.CurrentThread.ManagedThreadId != uiThread) { ui.Post(_ => Toggle(), null); return; }
+            if (disposed || shuttingDown || phase == Busy) return;
             if (phase == Rec) { StopAndProcess(false); return; }
             if (!EngineOk()) { Say("Finish engine setup first."); OpenSettingsRequested?.Invoke(); return; }
             if (BeginRecording()) capTimer.Start();
@@ -161,19 +170,27 @@ namespace Voxa
         bool BeginRecording()
         {
             try { rec.Start(store.GetCfg<string>("mic")); }
-            catch (Exception e) { SetPhase(Idle); Say("Microphone unavailable: " + e.Message); return false; }
+            catch (Exception e) { ResetHold(); SetPhase(Idle); Say("Microphone unavailable: " + e.Message); return false; }
             SetPhase(Rec);
             return true;
+        }
+
+        /// <summary>A recording ended without the talk key: a locked hold must not swallow the next press.</summary>
+        void ResetHold()
+        {
+            hold.Reset();
+            holdTimer.Stop();
         }
 
         void StopAndProcess(bool fromHold)
         {
             capTimer.Stop();
+            if (!fromHold) ResetHold();
             SetPhase(Busy);
             short[] pcm;
             try { pcm = rec.Stop(); }
             catch (Exception e) { SetPhase(Idle); Say("Something went wrong: " + e.Message); return; }
-            _ = Process(pcm, fromHold);
+            pending = Process(pcm, fromHold);
         }
 
         // ---------- processing ----------
@@ -315,6 +332,18 @@ namespace Voxa
             bool ok = await Task.Run(() => Paster.Paste("Hello from Voxa 👋", out err));
             if (ok) Log.Write("pasted test text");
             else Say("Paste failed: " + Clip(err ?? "", 160));
+        }
+
+        /// <summary>
+        /// For quitting: ignores the talk key and the toggle from now on, drops a recording in progress,
+        /// and returns the dictation still being processed (if any) so its history can be saved first.
+        /// </summary>
+        public Task BeginShutdown()
+        {
+            shuttingDown = true;
+            capTimer.Stop(); ResetHold();
+            if (phase == Rec) { try { rec.Stop(); } catch { } SetPhase(Idle); }
+            return pending;
         }
 
         public void Dispose()

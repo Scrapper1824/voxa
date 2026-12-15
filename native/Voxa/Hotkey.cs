@@ -6,6 +6,8 @@ using System.Windows.Forms;
 
 namespace Voxa
 {
+    public enum HotkeyResult { Ok, Invalid, Taken }
+
     /// <summary>The global toggle hotkey (cfg.hotkey, Electron accelerator format) via RegisterHotKey. UI thread only.</summary>
     public sealed class Hotkey : IDisposable
     {
@@ -32,15 +34,15 @@ namespace Voxa
 
         public Hotkey() { sink.OnHotkey = () => Pressed?.Invoke(); }
 
-        /// <summary>Registers the accelerator, replacing any previous one. False if it can't be parsed or is taken.</summary>
-        public bool Register(string accel)
+        /// <summary>Registers the accelerator, replacing any previous one.</summary>
+        public HotkeyResult Register(string accel)
         {
             Unregister();
-            if (!TryParse(accel, out uint mods, out uint vk)) { Log.Write("hotkey not understood: " + accel); return false; }
+            if (!TryParse(accel, out uint mods, out uint vk)) { Log.Write("hotkey not understood: " + accel); return HotkeyResult.Invalid; }
             registered = RegisterHotKey(sink.Handle, Id, mods | MOD_NOREPEAT, vk);
-            if (!registered) { Log.Write("hotkey " + accel + " is taken (error " + Marshal.GetLastWin32Error() + ")"); return false; }
+            if (!registered) { Log.Write("hotkey " + accel + " is taken (error " + Marshal.GetLastWin32Error() + ")"); return HotkeyResult.Taken; }
             Current = accel;
-            return true;
+            return HotkeyResult.Ok;
         }
 
         public void Unregister()

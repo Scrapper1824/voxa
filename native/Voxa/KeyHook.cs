@@ -42,7 +42,8 @@ namespace Voxa
 
         /// <summary>Raised on the dispatcher thread (never the hook thread), in order.</summary>
         public event Action<bool> ActiveChanged;
-        public bool Ready { get; private set; }
+        volatile bool ready;
+        public bool Ready { get => ready; private set => ready = value; }
         /// <summary>All keys of the combo are down.</summary>
         public bool Active => active;
         /// <summary>Milliseconds since the last key-down of one of the keys.</summary>
@@ -108,7 +109,7 @@ namespace Voxa
                 }
             }) { IsBackground = true, Name = "key-events" };
             dispatcher.Start();
-            var ready = new ManualResetEventSlim();
+            var started = new ManualResetEventSlim();
             thread = new Thread(() =>
             {
                 tid = GetCurrentThreadId();
@@ -118,7 +119,7 @@ namespace Voxa
                 hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
                 Ready = hook != IntPtr.Zero;
                 if (!Ready) Log.Write("keyboard hook failed (error " + Marshal.GetLastWin32Error() + "): the key will still type");
-                ready.Set();
+                started.Set();
                 while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0)
                 {
                     if (m.h == IntPtr.Zero && m.m == WM_APP_RESET) { down.Clear(); swallowed.Clear(); Publish(false); continue; }
@@ -134,7 +135,7 @@ namespace Voxa
                 hook = IntPtr.Zero; Ready = false;
             }) { IsBackground = true, Name = "key-hook", Priority = ThreadPriority.Highest };
             thread.Start();
-            ready.Wait(2000);
+            if (!started.Wait(2000)) Log.Write("keyboard hook did not start within 2 s");
         }
 
         /// <summary>Replaces the key set at once (runs on the hook thread).</summary>

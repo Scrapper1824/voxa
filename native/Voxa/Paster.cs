@@ -48,7 +48,7 @@ namespace Voxa
             Exception err = null;
             for (int i = 0; i < 5; i++)
             {
-                err = Sta(() => Clipboard.SetText(text, TextDataFormat.UnicodeText));
+                err = Sta(() => Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true, 1, 0)); // our own 5 x 40 ms retry
                 if (err == null) break;
                 Thread.Sleep(40);
             }

@@ -49,6 +49,12 @@ namespace Voxa
             return e;
         }
 
+        /// <summary>
+        /// The recording ended some other way (hotkey, settings, mic failure): forget On, Locked and
+        /// stopNext. The key state is kept, so releasing a key that is still held does nothing.
+        /// </summary>
+        public void Reset() { On = false; Locked = false; stopNext = false; }
+
         HoldEvent Fin() { On = false; Locked = false; stopNext = false; return HoldEvent.Stop; }
     }
 }
