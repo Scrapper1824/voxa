@@ -78,6 +78,8 @@ cd android
 
 The APK is at `android/app/build/outputs/apk/debug/app-debug.apk`. The design is in `android/DESIGN.md`.
 
+**Signed release APK:** `powershell -ExecutionPolicy Bypass -File android\build-release.ps1` builds `app-release.apk` signed with the key in `%USERPROFILE%\.android-keys\voxa-release.jks` (alias `voxa`). It asks for the key's password and never stores it. The key isn't in the repo. Keep a backup: without it, updates can't be signed.
+
 The original Electron app (`index.html`, `main.js`, `preload.js`) is still in the repo for reference.
 
 ## Privacy

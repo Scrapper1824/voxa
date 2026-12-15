@@ -3,3 +3,6 @@ build/
 local.properties
 *.apk
 !release/*.apk
+*.jks
+*.keystore
+keystore.properties
