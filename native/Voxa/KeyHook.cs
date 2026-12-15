@@ -33,8 +33,7 @@ namespace Voxa
 
         Proc proc; IntPtr hook; uint tid; Thread thread, dispatcher;
         // Owned by the hook thread only.
-        HashSet<int> keys = new HashSet<int>();
-        readonly HashSet<int> down = new HashSet<int>(), swallowed = new HashSet<int>();
+        readonly HookKeys state = new HookKeys();
         volatile int[] pendingKeys;
         volatile bool active;
         int last = Environment.TickCount;
@@ -49,7 +48,8 @@ namespace Voxa
         /// <summary>Milliseconds since the last key-down of one of the keys.</summary>
         public int IdleMs => unchecked(Environment.TickCount - Volatile.Read(ref last));
 
-        static bool IsMod(int v) => (v >= 0xA0 && v <= 0xA5) || v == 0x5B || v == 0x5C || (v >= 0x10 && v <= 0x12);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+        static bool PhysicallyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
         IntPtr Cb(int n, IntPtr w, IntPtr l)
         {
@@ -59,34 +59,18 @@ namespace Voxa
                 {
                     int vk = Marshal.ReadInt32(l); int fl = Marshal.ReadInt32(l, 8); int msg = (int)w;
                     long ex = Marshal.ReadIntPtr(l, 16).ToInt64(); bool mine = (fl & 0x10) != 0 && ex == Marker;
-                    if (!mine && keys.Contains(vk))
+                    if (!mine && state.Watches(vk))
                     {
-                        bool dn = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, up = msg == WM_KEYUP || msg == WM_SYSKEYUP, swallow = false;
-                        if (dn)
-                        {
-                            Volatile.Write(ref last, Environment.TickCount); down.Add(vk);
-                            if (!IsMod(vk))
-                            {
-                                bool others = true;
-                                foreach (int k in keys) if (k != vk && !down.Contains(k)) others = false;
-                                if (others) { swallowed.Add(vk); swallow = true; }
-                            }
-                        }
-                        else if (up) { down.Remove(vk); if (swallowed.Remove(vk)) swallow = true; }
-                        Publish(AllDown());
+                        bool dn = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                        if (dn) Volatile.Write(ref last, Environment.TickCount);
+                        bool swallow = state.Key(vk, dn, up);
+                        Publish(state.Active);
                         if (swallow) return (IntPtr)1;
                     }
                 }
             }
             catch (Exception) { }
             return CallNextHookEx(hook, n, w, l);
-        }
-
-        bool AllDown()
-        {
-            if (keys.Count == 0) return false;
-            foreach (int k in keys) if (!down.Contains(k)) return false;
-            return true;
         }
 
         void Publish(bool a)
@@ -100,7 +84,7 @@ namespace Voxa
         public void Start(int[] vks)
         {
             if (thread != null) return;
-            keys = new HashSet<int>(vks ?? new int[0]);
+            state.Set(vks ?? new int[0], PhysicallyDown);
             dispatcher = new Thread(() =>
             {
                 foreach (var a in queue.GetConsumingEnumerable())
@@ -122,11 +106,11 @@ namespace Voxa
                 started.Set();
                 while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0)
                 {
-                    if (m.h == IntPtr.Zero && m.m == WM_APP_RESET) { down.Clear(); swallowed.Clear(); Publish(false); continue; }
+                    if (m.h == IntPtr.Zero && m.m == WM_APP_RESET) { state.Reset(); Publish(false); continue; }
                     if (m.h == IntPtr.Zero && m.m == WM_APP_KEYS)
                     {
                         var p = pendingKeys; if (p == null) continue;
-                        keys = new HashSet<int>(p); down.Clear(); swallowed.Clear(); Publish(false);
+                        state.Set(p, PhysicallyDown); Publish(false);
                         continue;
                     }
                     TranslateMessage(ref m); DispatchMessage(ref m);
@@ -138,12 +122,16 @@ namespace Voxa
             if (!started.Wait(2000)) Log.Write("keyboard hook did not start within 2 s");
         }
 
-        /// <summary>Replaces the key set at once (runs on the hook thread).</summary>
+        /// <summary>
+        /// Replaces the key set at once (runs on the hook thread). Keys of the new set that are physically down
+        /// at that moment must be released first: their autorepeat is not a new press (a key picked in settings
+        /// while still held must not start a recording).
+        /// </summary>
         public void SetKeys(int[] vks)
         {
             pendingKeys = (int[])(vks ?? new int[0]).Clone();
             if (thread != null) PostThreadMessage(tid, WM_APP_KEYS, IntPtr.Zero, IntPtr.Zero);
-            else keys = new HashSet<int>(pendingKeys);
+            else state.Set(pendingKeys, PhysicallyDown);
         }
 
         /// <summary>The 2.5 s stuck-key reset: forget which keys are down.</summary>
@@ -182,6 +170,68 @@ namespace Voxa
             if ((m = Regex.Match(c, @"^Digit([0-9])$")).Success) return 0x30 + int.Parse(m.Groups[1].Value);
             if ((m = Regex.Match(c, @"^Numpad([0-9])$")).Success) return 0x60 + int.Parse(m.Groups[1].Value);
             return 0;
+        }
+    }
+
+    /// <summary>
+    /// The hook's key-state logic (hook thread only; pure, so it is unit-tested): which keys are down,
+    /// which non-modifier presses were swallowed, and keys that were already held when the set changed.
+    /// </summary>
+    internal sealed class HookKeys
+    {
+        HashSet<int> keys = new HashSet<int>();
+        readonly HashSet<int> down = new HashSet<int>(), swallowed = new HashSet<int>(), held = new HashSet<int>();
+
+        internal static bool IsMod(int v) => (v >= 0xA0 && v <= 0xA5) || v == 0x5B || v == 0x5C || (v >= 0x10 && v <= 0x12);
+
+        public bool Watches(int vk) => keys.Contains(vk);
+
+        /// <summary>All keys of the combo are down.</summary>
+        public bool Active
+        {
+            get
+            {
+                if (keys.Count == 0) return false;
+                foreach (int k in keys) if (!down.Contains(k)) return false;
+                return true;
+            }
+        }
+
+        /// <summary>New key set. Keys that isDown reports as held must see a key-up before they count.</summary>
+        public void Set(IEnumerable<int> vks, Func<int, bool> isDown)
+        {
+            keys = new HashSet<int>(vks);
+            down.Clear(); swallowed.Clear(); held.Clear();
+            foreach (int k in keys) if (isDown != null && isDown(k)) held.Add(k);
+        }
+
+        /// <summary>The stuck-key reset. Keys still waiting for their release keep waiting.</summary>
+        public void Reset() { down.Clear(); swallowed.Clear(); }
+
+        /// <summary>One key event for a watched key. Returns true to swallow it.</summary>
+        public bool Key(int vk, bool dn, bool up)
+        {
+            if (!keys.Contains(vk)) return false;
+            if (held.Contains(vk))
+            {
+                // Held since before the set changed: autorepeat is not a press. Repeats of a normal key are
+                // swallowed (they would type, or click the focused button); the release goes through.
+                if (up) held.Remove(vk);
+                return dn && !IsMod(vk);
+            }
+            bool swallow = false;
+            if (dn)
+            {
+                down.Add(vk);
+                if (!IsMod(vk))
+                {
+                    bool others = true;
+                    foreach (int k in keys) if (k != vk && !down.Contains(k)) others = false;
+                    if (others) { swallowed.Add(vk); swallow = true; }
+                }
+            }
+            else if (up) { down.Remove(vk); if (swallowed.Remove(vk)) swallow = true; }
+            return swallow;
         }
     }
 }

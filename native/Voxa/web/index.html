@@ -266,13 +266,20 @@ const DEF={engine:'groq',groqKey:'',localCmd:'whisper-cli -m "%USERPROFILE%\\whi
 let st={cfg:{...DEF},hist:[],dict:[],snips:[],use:[]};
 let phase='idle',mics=[],keyReady=false,got=false,capturing=false,engineOk=false;
 let seenCfg='',seenRows='',topT=null;
+// Local edits not yet reflected in a state push, by patch sequence number. A push older than the edit
+// (state.seq < the edit's seq) was built before the app applied it, so the local value wins until it catches up.
+const pend={cfg:{},rows:0,rowsVal:'',hist:new Map()};
 
 /* ---------- bridge ---------- */
 const cfgKey=()=>JSON.stringify(st.cfg)+'|'+JSON.stringify(mics);
 const rowsKey=()=>JSON.stringify([st.dict,st.snips]);
 // Local edits are applied to `st` at once and marked as seen, so the state echo does not re-render the field being edited.
-function setCfg(k,v){st.cfg[k]=v;seenCfg=cfgKey();voxa.patch('setCfg',{key:k,value:v})}
-function rowsPatch(op,arg){seenRows=rowsKey();voxa.patch(op,arg)}
+function setCfg(k,v){st.cfg[k]=v;seenCfg=cfgKey();pend.cfg[k]={s:voxa.patch('setCfg',{key:k,value:v}),v}}
+function rowsPatch(op,arg){seenRows=rowsKey();pend.rowsVal=seenRows;pend.rows=voxa.patch(op,arg)}
+function applyPending(seq){
+ for(const k of Object.keys(pend.cfg)){if(pend.cfg[k].s>seq)st.cfg[k]=pend.cfg[k].v;else delete pend.cfg[k]}
+ if(pend.rows>seq){const [d,n]=JSON.parse(pend.rowsVal);st.dict=d;st.snips=n}else pend.rows=0;
+ for(const [t,s] of [...pend.hist]){if(s>seq)st.hist=st.hist.filter(x=>x.t!=t);else pend.hist.delete(t)}}
 
 /* ---------- UI ---------- */
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#nav button').forEach(x=>x.setAttribute('aria-current',x===b));$$('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.v));if(b.dataset.v==='history')renderHist()};
@@ -294,13 +301,13 @@ function renderStats(){renderUsage();
  const saved=Math.max(0,st.hist.reduce((a,h)=>a+h.words/40-h.secs/60,0));$('#sSaved').textContent=saved>=60?(saved/60).toFixed(1)+'h':Math.round(saved)+'m';
  $('#sCount').textContent=st.hist.length}
 function when(t){const d=new Date(t);return d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' · '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
-function entryHTML(h){const m=MODES.find(x=>x.id===h.mode);return `<div class="entry"><p>${esc(h.out)}</p><div class="acts"><button data-copy="${h.t}">Copy</button><button data-del="${h.t}" aria-label="Delete">✕</button></div><div class="meta">${esc(when(h.t))} · ${esc(m?m.n:h.mode)} · ${h.words} words · ${(+h.secs||0).toFixed(1)}s</div></div>`}
+function entryHTML(h){const m=MODES.find(x=>x.id===h.mode);return `<div class="entry"><p>${esc(h.out)}</p><div class="acts"><button data-copy="${esc(h.t)}">Copy</button><button data-del="${esc(h.t)}" aria-label="Delete">✕</button></div><div class="meta">${esc(when(h.t))} · ${esc(m?m.n:h.mode)} · ${esc(h.words)} words · ${(+h.secs||0).toFixed(1)}s</div></div>`}
 function renderRecent(){const r=st.hist.slice(0,4);$('#recent').innerHTML=r.length?r.map(entryHTML).join(''):'<div class="empty">Nothing yet. Your first dictation shows up here.</div>';renderStats()}
 function renderHist(){const q=$('#q').value.toLowerCase();const r=st.hist.filter(h=>!q||String(h.out??'').toLowerCase().includes(q)||String(h.raw??'').toLowerCase().includes(q));$('#hist').innerHTML=r.length?r.map(entryHTML).join(''):'<div class="empty">'+(q?'No matches.':'No history yet.')+'</div>'}
 $('#q').oninput=renderHist;
 document.addEventListener('click',async e=>{const c=e.target.closest('[data-copy]'),d=e.target.closest('[data-del]');
  if(c){const h=st.hist.find(x=>x.t==c.dataset.copy);try{await navigator.clipboard.writeText(h.out);c.textContent='Copied'}catch{c.textContent='Select & copy'}setTimeout(()=>c.textContent='Copy',1400)}
- if(d){const t=+d.dataset.del;st.hist=st.hist.filter(x=>x.t!=t);voxa.patch('removeHist',{t});renderRecent();renderHist()}});
+ if(d){const t=+d.dataset.del;st.hist=st.hist.filter(x=>x.t!=t);pend.hist.set(t,voxa.patch('removeHist',{t}));renderRecent();renderHist()}});
 function renderChips(){$('#chips').innerHTML=MODES.map(m=>`<button class="chip" data-mode="${m.id}" aria-pressed="${st.cfg.mode===m.id}">${m.n}</button>`).join('');
  $('#modes').innerHTML=MODES.map(m=>`<button class="mode" data-mode="${m.id}" aria-pressed="${st.cfg.mode===m.id}"><b>${m.n}</b><span>${m.d}</span></button>`).join('')}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(!b)return;setCfg('mode',b.dataset.mode);renderChips()});
@@ -381,6 +388,7 @@ $('#testPaste').onclick=()=>voxa.send('testPaste');
 /* ---------- app → page ---------- */
 voxa.on('state',m=>{const d=m.data||{};
  st={cfg:{...DEF,...(d.cfg||{})},hist:Array.isArray(d.hist)?d.hist:[],dict:Array.isArray(d.dict)?d.dict:[],snips:Array.isArray(d.snips)?d.snips:[],use:Array.isArray(d.use)?d.use:[]};
+ applyPending(+m.seq||0);
  mics=Array.isArray(m.mics)?m.mics:[];keyReady=!!m.keyReady;got=true;
  const ck=cfgKey();if(ck!==seenCfg){seenCfg=ck;bindSettings();renderChips();showKey()}
  if(rowsKey()!==seenRows)renderRows();

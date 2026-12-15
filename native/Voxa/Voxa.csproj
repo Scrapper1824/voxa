@@ -11,6 +11,9 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <InternalsVisibleTo>Voxa.Tests</InternalsVisibleTo>
+    <!-- 64-bit only: WebView2 then ships just the x64 loader. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
@@ -21,4 +24,10 @@
   <ItemGroup>
     <None Update="web\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The WinForms host never uses the WPF control. -->
+  <Target Name="DropWebView2Wpf" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>

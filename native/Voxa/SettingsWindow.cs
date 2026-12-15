@@ -23,6 +23,7 @@ namespace Voxa
         readonly Bridge bridge;
         readonly WebView2 web;
         bool capturing, closed;
+        int reloads;
 
         public static string WebDir => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web");
         public static string UserDataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoxaNative", "WebView2");
@@ -90,7 +91,7 @@ namespace Voxa
                     if (!a.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) return;
                     bridge.OnMessage(a.WebMessageAsJson);
                 };
-                core.ProcessFailed += (o, a) => Log.Write("settings window: browser process failed (" + a.ProcessFailedKind + ")");
+                core.ProcessFailed += (o, a) => OnProcessFailed(a.ProcessFailedKind);
                 core.Navigate(Origin + "index.html");
             }
             catch (Exception ex)
@@ -104,6 +105,25 @@ namespace Voxa
                     Font = new Font("Segoe UI", 11f),
                     Text = "Voxa's settings need the Microsoft Edge WebView2 Runtime.\nInstall it from Microsoft, then open Voxa again.",
                 });
+            }
+        }
+
+        /// <summary>A crashed page must not leave the talk key paused or the window blank: un-pause, then reload once.</summary>
+        void OnProcessFailed(CoreWebView2ProcessFailedKind kind)
+        {
+            Log.Write("settings window: browser process failed (" + kind + ")");
+            if (closed) return;
+            ((IBridgeHost)this).KeyCapture(false);
+            if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                // The WebView2 control is unusable now; close, and the next "Open Voxa" starts fresh.
+                BeginInvoke((Action)Close);
+                return;
+            }
+            if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited || kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+            {
+                if (reloads++ >= 1) return;
+                try { web.CoreWebView2?.Reload(); } catch (Exception e) { Log.Write("settings window: reload failed: " + e.GetType().Name); }
             }
         }
 

@@ -28,8 +28,8 @@ namespace Voxa
 
     /// <summary>
     /// The settings page protocol (JSON over chrome.webview.postMessage).
-    /// page → app: ready, patch{op,arg}, openFolder, refreshMics, testPaste, toggle, keyCapture{on}.
-    /// app → page: state{data,phase,mics,keyReady,log,dir} (on ready and on every change, at most 10 per second), toast{text}.
+    /// page → app: ready, patch{op,arg,seq}, openFolder, refreshMics, testPaste, toggle, keyCapture{on}.
+    /// app → page: state{data,phase,mics,keyReady,log,dir,seq} (on ready and on every change, at most 10 per second), toast{text}.
     /// The page never writes data: it sends patches, and the Store (the only writer) pushes the whole state back.
     /// </summary>
     public sealed class Bridge
@@ -39,7 +39,9 @@ namespace Voxa
         readonly Store store;
         readonly IBridgeHost host;
         bool ready, scheduled, sentOnce;
-        int lastSent;
+        int lastSent, stateSends;
+        long lastSeq; // the newest patch seq the page sent, echoed in state so the page can tell stale pushes
+        static readonly System.Text.RegularExpressions.Regex Word = new System.Text.RegularExpressions.Regex("^[A-Za-z]{1,32}$");
         IList<string> mics = new string[0];
 
         public Bridge(Store store, IBridgeHost host) { this.store = store; this.host = host; }
@@ -59,14 +61,18 @@ namespace Voxa
             {
                 case "ready":
                     ready = true;
+                    lastSeq = 0; // a (re)loaded page counts from 1 again
                     mics = SafeMics();
                     SendState();
                     break;
                 case "patch":
                     {
                         var op = m["op"]?.Type == JTokenType.String ? (string)m["op"] : null;
-                        if (string.IsNullOrEmpty(op)) { Log.Write("bridge: patch without op"); return; }
+                        if (m["seq"]?.Type == JTokenType.Integer) lastSeq = (long)m["seq"]; // patches arrive and apply in order
+                        if (op == null || !Word.IsMatch(op)) { Log.Write("bridge: patch without a valid op"); RequestState(); return; }
+                        int sends = stateSends; bool wasScheduled = scheduled;
                         store.Patch(op, m["arg"]); // Store.Changed then pushes the new state
+                        if (stateSends == sends && !wasScheduled && !scheduled) RequestState(); // changed nothing: the page still learns its seq
                         break;
                     }
                 case "refreshMics":
@@ -77,7 +83,7 @@ namespace Voxa
                 case "testPaste": host.TestPaste(); break;
                 case "toggle": host.Toggle(); break;
                 case "keyCapture": host.KeyCapture(m["on"]?.Type == JTokenType.Boolean && (bool)m["on"]); break;
-                default: Log.Write("bridge: unknown message " + (type ?? "(none)")); break;
+                default: Log.Write("bridge: unknown message " + (type != null && Word.IsMatch(type) ? type : "(invalid)")); break;
             }
         }
 
@@ -99,7 +105,7 @@ namespace Voxa
 
         void SendState()
         {
-            lastSent = host.Now; sentOnce = true;
+            lastSent = host.Now; sentOnce = true; stateSends++;
             host.Post(BuildState().ToString(Formatting.None));
         }
 
@@ -117,6 +123,7 @@ namespace Voxa
                 ["keyReady"] = host.KeyReady,
                 ["log"] = new JArray((host.LogLines() ?? new string[0]).Take(LogLinesSent).Cast<object>().ToArray()),
                 ["dir"] = host.DataDir ?? "",
+                ["seq"] = lastSeq,
             };
         }
 

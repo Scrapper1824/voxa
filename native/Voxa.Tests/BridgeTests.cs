@@ -129,6 +129,33 @@ public class BridgeTests : IDisposable
     }
 
     [Fact]
+    public void StateEchoesTheLastPatchSeqEvenWhenThePatchChangesNothing()
+    {
+        bridge.OnMessage("{\"type\":\"ready\"}");
+        Assert.Equal(0, (long)host.States[0]["seq"]);
+        host.Clock = 1000;
+        bridge.OnMessage("{\"type\":\"patch\",\"op\":\"setCfg\",\"arg\":{\"key\":\"mode\",\"value\":\"chat\"},\"seq\":7}");
+        Assert.Equal(7, (long)host.States.Last()["seq"]);
+        host.Clock = 2000;
+        bridge.OnMessage("{\"type\":\"patch\",\"op\":\"removeDict\",\"arg\":{\"index\":99},\"seq\":8}"); // rejected by the Store
+        Assert.Equal(8, (long)host.States.Last()["seq"]);
+        host.Clock = 3000;
+        bridge.OnMessage("{\"type\":\"ready\"}"); // page reloaded
+        Assert.Equal(0, (long)host.States.Last()["seq"]);
+    }
+
+    [Fact]
+    public void OddOpsAndTypesAreNotLoggedOrApplied()
+    {
+        var before = store.Snapshot().ToString();
+        bridge.OnMessage("{\"type\":\"patch\",\"op\":\"set\\nCfg\",\"arg\":{}}");
+        bridge.OnMessage("{\"type\":\"patch\",\"op\":\"" + new string('a', 40) + "\",\"arg\":{}}");
+        bridge.OnMessage("{\"type\":\"bad\\ntype\"}");
+        Assert.Equal(before, store.Snapshot().ToString());
+        Assert.DoesNotContain(Log.Lines, l => l.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") || l.Contains("bad\ntype"));
+    }
+
+    [Fact]
     public void PhaseFollowsTheHost()
     {
         bridge.OnMessage("{\"type\":\"ready\"}");
