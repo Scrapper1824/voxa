@@ -218,3 +218,12 @@
 - [ ] **Step 3: README.** Cover build, install, the tray, the settings window, data location, and the admin-window paste limit.
 - [ ] **Step 4: End-to-end.** Run `install.ps1` in the user's own terminal (run_in_terminal), not the sandboxed shell. The user answers the prompt. Confirm with the user: a silent hold gives "Heard nothing", a dictation pastes, the style and dictionary apply, the Ctrl+Shift+Space toggle works, the overlay looks the same, and the idle memory figure is reported.
 - [ ] **Step 5: Commit.**
+
+## Results (2026-12-15)
+
+- All 6 tasks done and reviewed; final whole-branch review fixes applied (Groq skip expiry, settings save-on-type and flush on close, local engine timeout, guarded quit, Command Mode selection grab).
+- Tests: 1234 passing (`dotnet test native/Voxa.sln`), including 1111 golden cases generated from the old JS.
+- Installed on Jacob's PC with `install.ps1`; the Electron Voxa was removed by its own uninstaller.
+- Idle memory: 28 MB private (Electron + helpers: about 580 MB). Settings window closed: 35 MB a minute after closing.
+- Checked live by Jacob: dictation, silence ("Heard nothing"), Command Mode in Windows 11 Notepad (rewrite a selection, and write at the cursor).
+- Known: faint dots in the Home console gradient under WebView2 on this PC (CSS unchanged; not reproducible in headless Edge).
