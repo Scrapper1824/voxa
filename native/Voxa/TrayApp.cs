@@ -115,8 +115,32 @@ namespace Voxa
             catch { return SystemIcons.Application; }
         }
 
-        /// <summary>Stub until the WebView2 settings window lands (Task 5).</summary>
-        public void ShowSettings() { Log.Write("ShowSettings requested"); }
+        SettingsWindow settings;
+
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
+        /// <summary>Opens the settings window, or brings the open one to the front. UI thread.</summary>
+        public void ShowSettings()
+        {
+            if (quitting) return;
+            if (settings != null && !settings.IsDisposed)
+            {
+                if (settings.WindowState == FormWindowState.Minimized) settings.WindowState = FormWindowState.Normal;
+                settings.Activate();
+                SetForegroundWindow(settings.Handle);
+                return;
+            }
+            var w = new SettingsWindow(store, dictation, idleIcon);
+            w.FormClosed += (s, e) =>
+            {
+                if (settings == w) settings = null;
+                Log.Write("settings window closed");
+            };
+            settings = w;
+            w.Show();
+            w.Activate();
+            Log.Write("settings window opened");
+        }
 
         static bool IsStartupEnabled()
         {
@@ -148,6 +172,7 @@ namespace Voxa
                 Log.Write("quit: waiting for the current dictation");
                 await Task.WhenAny(pending, Task.Delay(10000));
             }
+            try { settings?.Close(); } catch { }
             dictation.Dispose();
             tray.Visible = false;
             tray.Dispose();

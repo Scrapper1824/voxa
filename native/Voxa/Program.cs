@@ -8,6 +8,7 @@ namespace Voxa
     static class Program
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
         [STAThread]
         static void Main()
@@ -17,6 +18,7 @@ namespace Voxa
             {
                 if (!first)
                 {
+                    AllowSetForegroundWindow(-1); // ASFW_ANY: let the running Voxa bring its window to the front
                     try { EventWaitHandle.OpenExisting("VoxaNative.Show").Set(); } catch { }
                     return;
                 }
