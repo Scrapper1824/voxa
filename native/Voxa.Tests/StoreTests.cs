@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Voxa;
+using Xunit;
+
+public class StoreTests : IDisposable
+{
+    readonly string dir = Path.Combine(Path.GetTempPath(), "voxa-test-" + Guid.NewGuid().ToString("N"));
+    string P => Path.Combine(dir, "voxa-data.json");
+    public StoreTests() { Directory.CreateDirectory(dir); }
+    public void Dispose() { try { Directory.Delete(dir, true); } catch { } }
+
+    [Fact]
+    public void LoadsExistingFileAndKeepsUnknownKeys()
+    {
+        File.WriteAllText(P, "{\"cfg\":{\"mode\":\"email\",\"extra\":5},\"hist\":[],\"dict\":[],\"snips\":[],\"use\":[],\"zzz\":{\"a\":1}}");
+        var s = new Store(P); s.Load();
+        Assert.Equal("email", (string)s.Cfg["mode"]);
+        s.SaveNow();
+        var o = JObject.Parse(File.ReadAllText(P));
+        Assert.Equal(1, (int)o["zzz"]["a"]);
+        Assert.Equal(5, (int)o["cfg"]["extra"]);
+    }
+
+    [Fact]
+    public void FillsMissingCfgDefaults()
+    {
+        var s = new Store(P); s.Load();
+        Assert.Equal("clean", (string)s.Cfg["mode"]);
+        Assert.Equal("Voxa", (string)s.Cfg["wake"]);
+        Assert.True((bool)s.Cfg["hands"]);
+        Assert.Equal("groq", (string)s.Cfg["engine"]);
+        Assert.Equal(2, ((JArray)s.Cfg["holdKeys"]).Count);
+    }
+
+    [Fact]
+    public void PatchSetCfgSavesAtomically()
+    {
+        var s = new Store(P); s.Load();
+        int changed = 0; s.Changed += () => changed++;
+        s.Patch("setCfg", JObject.Parse("{\"key\":\"mode\",\"value\":\"email\"}"));
+        s.SaveNow();
+        Assert.Equal(1, changed);
+        Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+        Assert.Equal("email", (string)JObject.Parse(File.ReadAllText(P))["cfg"]["mode"]);
+    }
+
+    [Fact]
+    public void HistoryCappedAt500NewestFirst()
+    {
+        var s = new Store(P); s.Load();
+        for (int i = 0; i < 510; i++) s.AddHistory(new JObject { ["t"] = i, ["out"] = "x" });
+        var h = (JArray)s.Data["hist"];
+        Assert.Equal(500, h.Count);
+        Assert.Equal(509, (int)h[0]["t"]);
+        Assert.Equal(10, (int)h[499]["t"]);
+    }
+
+    [Fact]
+    public void RemoveDictByIndex()
+    {
+        var s = new Store(P); s.Load();
+        s.Patch("addDict", JObject.Parse("{\"from\":\"aa\",\"to\":\"AA\"}"));
+        var d = (JArray)s.Data["dict"];
+        Assert.Equal("aa", (string)d[0]["from"]);
+        int n = d.Count;
+        s.Patch("removeDict", JObject.Parse("{\"index\":0}"));
+        Assert.Equal(n - 1, ((JArray)s.Data["dict"]).Count);
+        Assert.DoesNotContain(((JArray)s.Data["dict"]), x => (string)x["from"] == "aa");
+    }
+
+    [Fact]
+    public void SnipsClearHistoryAndUsage()
+    {
+        var s = new Store(P); s.Load();
+        s.Patch("addSnip", JObject.Parse("{\"trigger\":\"t\",\"text\":\"body\"}"));
+        Assert.Equal("t", (string)((JArray)s.Data["snips"])[0]["trigger"]);
+        s.Patch("removeSnip", JObject.Parse("{\"index\":0}"));
+        Assert.DoesNotContain(((JArray)s.Data["snips"]), x => (string)x["trigger"] == "t");
+        s.AddHistory(new JObject { ["t"] = 1 });
+        s.AddUsage(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 2.5);
+        Assert.Single((JArray)s.Data["use"]);
+        s.Patch("clearHistory", null);
+        Assert.Empty((JArray)s.Data["hist"]);
+    }
+}
