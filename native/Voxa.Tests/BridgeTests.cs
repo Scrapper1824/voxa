@@ -56,6 +56,29 @@ public class BridgeTests : IDisposable
     }
 
     [Fact]
+    public void FlushedArrivesAfterThePatchesBeforeIt()
+    {
+        bridge.OnMessage("{\"type\":\"ready\"}");
+        string modeAtFlush = null;
+        bridge.Flushed += () => modeAtFlush = store.GetCfg<string>("mode");
+        bridge.OnMessage("{\"type\":\"patch\",\"op\":\"setCfg\",\"arg\":{\"key\":\"mode\",\"value\":\"email\"},\"seq\":1}");
+        bridge.OnMessage("{\"type\":\"flushed\"}");
+        Assert.Equal("email", modeAtFlush);
+    }
+
+    [Fact]
+    public void ViewIsSentOnceThePageIsReady()
+    {
+        bridge.ShowView("settings");
+        Assert.Empty(host.Posted);
+        bridge.OnMessage("{\"type\":\"ready\"}");
+        var v = Assert.Single(host.Posted, p => (string)p["type"] == "view");
+        Assert.Equal("settings", (string)v["v"]);
+        bridge.ShowView("bad view!"); // not a word: ignored
+        Assert.Single(host.Posted, p => (string)p["type"] == "view");
+    }
+
+    [Fact]
     public void ReadySendsTheWholeState()
     {
         bridge.OnMessage("{\"type\":\"ready\"}");

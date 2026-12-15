@@ -1,7 +1,7 @@
 // The page's link to the Voxa app (WebView2 postMessage, JSON objects).
 // page -> app: {type:'ready'}, {type:'patch',op,arg,seq}, {type:'openFolder'}, {type:'refreshMics'},
-//              {type:'testPaste'}, {type:'toggle'}, {type:'keyCapture',on}
-// app -> page: {type:'state',data:{cfg,hist,dict,snips,use},phase,mics,keyReady,log,dir,seq}, {type:'toast',text}
+//              {type:'testPaste'}, {type:'toggle'}, {type:'keyCapture',on}, {type:'flushed'}
+// app -> page: {type:'state',data:{cfg,hist,dict,snips,use},phase,mics,keyReady,log,dir,seq}, {type:'toast',text}, {type:'view',v}
 (function(){
   'use strict';
   const wv=window.chrome&&window.chrome.webview;

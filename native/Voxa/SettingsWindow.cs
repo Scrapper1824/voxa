@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -22,13 +23,17 @@ namespace Voxa
         readonly Dictation dictation;
         readonly Bridge bridge;
         readonly WebView2 web;
-        bool capturing, closed;
+        bool capturing, closed, flushed;
+        TaskCompletionSource<bool> flushDone;
         int reloads;
 
         public static string WebDir => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web");
         public static string UserDataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoxaNative", "WebView2");
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+
+        /// <summary>Shows a view of the page (now, or once it has loaded).</summary>
+        public void ShowView(string v) => bridge.ShowView(v);
 
         public SettingsWindow(Store store, Dictation dictation, Icon icon)
         {
@@ -46,6 +51,7 @@ namespace Voxa
             web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 10, 11) };
             Controls.Add(web);
             bridge = new Bridge(store, this);
+            bridge.Flushed += () => flushDone?.TrySetResult(true);
             store.Changed += OnStoreChanged;
             dictation.PhaseChanged += OnPhase;
             dictation.Toast += OnToast;
@@ -62,7 +68,16 @@ namespace Voxa
             base.OnLoad(e);
             try
             {
-                var env = await CoreWebView2Environment.CreateAsync(null, UserDataDir, null);
+                CoreWebView2Environment env;
+                try { env = await CoreWebView2Environment.CreateAsync(null, UserDataDir, null); }
+                catch (Exception ex) when (!(ex is WebView2RuntimeNotFoundException))
+                {
+                    // Reopened right after closing: the last browser process may still be shutting down. Retry once.
+                    Log.Write("settings window: WebView2 environment failed (" + ex.GetType().Name + "), retrying");
+                    await Task.Delay(800);
+                    if (closed) return;
+                    env = await CoreWebView2Environment.CreateAsync(null, UserDataDir, null);
+                }
                 if (closed) return;
                 await web.EnsureCoreWebView2Async(env);
                 if (closed) return;
@@ -75,6 +90,7 @@ namespace Voxa
                 st.IsGeneralAutofillEnabled = false;
                 st.IsPasswordAutosaveEnabled = false;
                 st.IsZoomControlEnabled = false;
+                st.IsReputationCheckingRequired = false; // the page is local only: no SmartScreen lookups
                 st.AreBrowserAcceleratorKeysEnabled = false;
                 core.SetVirtualHostNameToFolderMapping(Host, WebDir, CoreWebView2HostResourceAccessKind.Deny);
                 // Only the local page: no navigation away, no new windows, no requests to any other host.
@@ -117,6 +133,7 @@ namespace Voxa
             if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
             {
                 // The WebView2 control is unusable now; close, and the next "Open Voxa" starts fresh.
+                flushed = true; // nothing to flush from a dead browser
                 BeginInvoke((Action)Close);
                 return;
             }
@@ -137,6 +154,30 @@ namespace Voxa
         void OnStoreChanged() => OnUi(() => { if (!closed) bridge.RequestState(); });
         void OnPhase(string p) => OnUi(() => { if (!closed) bridge.RequestState(); });
         void OnToast(string m) => OnUi(() => { if (!closed) bridge.Toast(m); });
+
+        /// <summary>
+        /// Closing the window destroys the page, so a text edit still waiting on its 400 ms debounce (or not
+        /// yet blurred) would be lost. The first close is cancelled, the page sends what it has, and once the
+        /// app has applied it (or after 1 s) the window closes for real.
+        /// </summary>
+        protected override async void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.Cancel || flushed || closed || !bridge.Ready || web.CoreWebView2 == null) return;
+            if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing) return; // can't wait here
+            flushed = true;
+            e.Cancel = true;
+            flushDone = new TaskCompletionSource<bool>();
+            try
+            {
+                var run = web.CoreWebView2.ExecuteScriptAsync(
+                    "try{window.flushEdits&&flushEdits();document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}finally{window.voxa&&voxa.send('flushed')}");
+                if (await Task.WhenAny(flushDone.Task, Task.Delay(1000)) != flushDone.Task) Log.Write("settings window: closing without the page's flush");
+                if (run.IsFaulted) Log.Write("settings window: flush script failed: " + run.Exception.InnerException?.GetType().Name);
+            }
+            catch (Exception ex) { Log.Write("settings window: flush failed: " + ex.GetType().Name); }
+            if (!closed && !IsDisposed) Close();
+        }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {

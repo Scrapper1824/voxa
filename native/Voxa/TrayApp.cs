@@ -53,7 +53,7 @@ namespace Voxa
             dictation.PhaseChanged += p => UpdateTray();
             dictation.Toast += m => Balloon(m);
             dictation.Notify += m => Balloon(m);
-            dictation.OpenSettingsRequested += ShowSettings;
+            dictation.OpenSettingsRequested += () => ShowSettings("settings");
             dictation.Start();
             var ui = SynchronizationContext.Current;
             store.Changed += () =>
@@ -120,11 +120,15 @@ namespace Voxa
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
 
         /// <summary>Opens the settings window, or brings the open one to the front. UI thread.</summary>
-        public void ShowSettings()
+        public void ShowSettings() => ShowSettings(null);
+
+        /// <summary>view: a page view to switch to (e.g. "settings"), or null to keep the current one.</summary>
+        public void ShowSettings(string view)
         {
             if (quitting) return;
             if (settings != null && !settings.IsDisposed)
             {
+                if (view != null) settings.ShowView(view);
                 if (settings.WindowState == FormWindowState.Minimized) settings.WindowState = FormWindowState.Normal;
                 settings.Activate();
                 SetForegroundWindow(settings.Handle);
@@ -137,6 +141,7 @@ namespace Voxa
                 Log.Write("settings window closed");
             };
             settings = w;
+            if (view != null) w.ShowView(view);
             w.Show();
             w.Activate();
             Log.Write("settings window opened");
@@ -165,20 +170,35 @@ namespace Voxa
         {
             if (quitting) return;
             quitting = true;
-            // Let a dictation that is being processed finish (bounded), so its history is saved below.
-            var pending = dictation.BeginShutdown();
-            if (!pending.IsCompleted)
+            try
             {
-                Log.Write("quit: waiting for the current dictation");
-                await Task.WhenAny(pending, Task.Delay(10000));
+                // Let a dictation that is being processed finish (bounded), so its history is saved below.
+                var pending = dictation.BeginShutdown();
+                if (pending != null && !pending.IsCompleted)
+                {
+                    Log.Write("quit: waiting for the current dictation");
+                    await Task.WhenAny(pending, Task.Delay(10000));
+                }
+                // The window sends its unsaved text edits before it closes (bounded at about 1 s).
+                var w = settings;
+                if (w != null && !w.IsDisposed)
+                {
+                    var gone = new TaskCompletionSource<bool>();
+                    w.FormClosed += (s, e) => gone.TrySetResult(true);
+                    w.Close();
+                    await Task.WhenAny(gone.Task, Task.Delay(2000));
+                }
             }
-            try { settings?.Close(); } catch { }
-            dictation.Dispose();
-            tray.Visible = false;
-            tray.Dispose();
-            recIcon.Dispose(); busyIcon.Dispose();
-            store.SaveNow();
+            catch (Exception e) { Log.Write("quit: " + e.GetType().Name + " while waiting"); }
+            Safe("dictation", () => dictation.Dispose());
+            Safe("tray", () => { tray.Visible = false; tray.Dispose(); recIcon.Dispose(); busyIcon.Dispose(); });
+            Safe("save", () => store.SaveNow());
             ExitThread();
+        }
+
+        static void Safe(string what, Action a)
+        {
+            try { a(); } catch (Exception e) { Log.Write("quit: " + what + " failed: " + e.GetType().Name); }
         }
     }
 }

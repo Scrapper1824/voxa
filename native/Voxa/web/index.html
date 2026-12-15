@@ -315,9 +315,17 @@ function renderRows(){
  $('#dictRows').innerHTML=st.dict.map((d,i)=>`<div class="row"><input value="${esc(d.from)}" data-d="${i}" data-k="from"><input value="${esc(d.to)}" data-d="${i}" data-k="to"><button data-dx="${i}">Remove</button></div>`).join('')||'<div class="empty">No words yet.</div>';
  $('#snipRows').innerHTML=st.snips.map((d,i)=>`<div class="row"><input value="${esc(d.trigger)}" data-s="${i}" data-k="trigger"><input value="${esc(d.text)}" data-s="${i}" data-k="text"><button data-sx="${i}">Remove</button></div>`).join('')||'<div class="empty">No snippets yet.</div>';
  seenRows=rowsKey()}
-document.addEventListener('change',e=>{const t=e.target;
- if(t.dataset.d){const i=+t.dataset.d;if(st.dict[i]){st.dict[i][t.dataset.k]=t.value;rowsPatch('setDict',{index:i,key:t.dataset.k,value:t.value})}}
- if(t.dataset.s){const i=+t.dataset.s;if(st.snips[i]){st.snips[i][t.dataset.k]=t.value;rowsPatch('setSnip',{index:i,key:t.dataset.k,value:t.value})}}});
+// Text edits are sent while typing (400 ms after the last key) and on blur; flushEdits() sends any that are
+// still waiting (the app calls it before the window closes). The focused field is never re-filled by a push.
+const deb=new Map();
+function later(el,fn){const o=deb.get(el);if(o)clearTimeout(o.t);deb.set(el,{fn,t:setTimeout(()=>{deb.delete(el);fn()},400)})}
+function sendNow(el,fn){const o=deb.get(el);if(o){clearTimeout(o.t);deb.delete(el)}fn()}
+window.flushEdits=()=>{for(const [el,o] of [...deb]){clearTimeout(o.t);deb.delete(el);try{o.fn()}catch(err){console.error(err)}}};
+function rowEdit(t){
+ if(t.dataset.d){const i=+t.dataset.d;if(st.dict[i]&&st.dict[i][t.dataset.k]!==t.value){st.dict[i][t.dataset.k]=t.value;rowsPatch('setDict',{index:i,key:t.dataset.k,value:t.value})}}
+ if(t.dataset.s){const i=+t.dataset.s;if(st.snips[i]&&st.snips[i][t.dataset.k]!==t.value){st.snips[i][t.dataset.k]=t.value;rowsPatch('setSnip',{index:i,key:t.dataset.k,value:t.value})}}}
+document.addEventListener('input',e=>{const t=e.target;if(t.dataset.d||t.dataset.s)later(t,()=>rowEdit(t))});
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset.d||t.dataset.s)sendNow(t,()=>rowEdit(t))});
 document.addEventListener('click',e=>{const a=e.target.closest('[data-dx]'),b=e.target.closest('[data-sx]');
  if(a){const i=+a.dataset.dx;st.dict.splice(i,1);rowsPatch('removeDict',{index:i});renderRows()}
  if(b){const i=+b.dataset.sx;st.snips.splice(i,1);rowsPatch('removeSnip',{index:i});renderRows()}});
@@ -329,8 +337,9 @@ function bindSettings(){const c=st.cfg;
  for(const k of ['engine','groqKey','localCmd','lang','wake'])put($('#'+k),'value',c[k]??'');
  put($('#customTxt'),'value',c.custom??'');put($('#autoPaste'),'checked',!!c.autoPaste);put($('#aiClean'),'checked',!!c.aiClean);put($('#notify'),'checked',!!c.notify);put($('#hands'),'checked',c.hands!==false);$('#wakeEx').textContent=c.wake;
  renderMics()}
-for(const k of ['engine','groqKey','localCmd','lang','wake'])$('#'+k).onchange=()=>{setCfg(k,$('#'+k).value.trim());$('#wakeEx').textContent=st.cfg.wake;status()};
-$('#customTxt').onchange=()=>setCfg('custom',$('#customTxt').value);
+for(const k of ['engine','groqKey','localCmd','lang','wake']){const el=$('#'+k),f=()=>{const v=el.value.trim();if(st.cfg[k]!==v)setCfg(k,v);$('#wakeEx').textContent=st.cfg.wake;status()};
+ el.onchange=()=>sendNow(el,f);if(el.tagName!=='SELECT')el.oninput=()=>later(el,f)}
+{const el=$('#customTxt'),f=()=>{if(st.cfg.custom!==el.value)setCfg('custom',el.value)};el.onchange=()=>sendNow(el,f);el.oninput=()=>later(el,f)}
 for(const k of ['autoPaste','aiClean','notify','hands'])$('#'+k).onchange=()=>setCfg(k,$('#'+k).checked);
 $('#micSel').onchange=()=>setCfg('mic',$('#micSel').value);
 $('#micRef').onclick=()=>voxa.send('refreshMics');
@@ -401,6 +410,7 @@ voxa.on('state',m=>{const d=m.data||{};
  $('#dirLbl').textContent=m.dir?'Data folder: '+m.dir:'';
  status()});
 voxa.on('toast',m=>toast(m.text||''));
+voxa.on('view',m=>{const b=$$('#nav button').find(x=>x.dataset.v===m.v);if(b)b.click()});
 
 bindSettings();showKey();renderChips();renderRows();renderRecent();draw();status();
 voxa.send('ready');

@@ -28,8 +28,8 @@ namespace Voxa
 
     /// <summary>
     /// The settings page protocol (JSON over chrome.webview.postMessage).
-    /// page → app: ready, patch{op,arg,seq}, openFolder, refreshMics, testPaste, toggle, keyCapture{on}.
-    /// app → page: state{data,phase,mics,keyReady,log,dir,seq} (on ready and on every change, at most 10 per second), toast{text}.
+    /// page → app: ready, patch{op,arg,seq}, openFolder, refreshMics, testPaste, toggle, keyCapture{on}, flushed.
+    /// app → page: state{data,phase,mics,keyReady,log,dir,seq} (on ready and on every change, at most 10 per second), toast{text}, view{v}.
     /// The page never writes data: it sends patches, and the Store (the only writer) pushes the whole state back.
     /// </summary>
     public sealed class Bridge
@@ -43,6 +43,10 @@ namespace Voxa
         long lastSeq; // the newest patch seq the page sent, echoed in state so the page can tell stale pushes
         static readonly System.Text.RegularExpressions.Regex Word = new System.Text.RegularExpressions.Regex("^[A-Za-z]{1,32}$");
         IList<string> mics = new string[0];
+        string pendingView;
+
+        /// <summary>The page sent "flushed": every edit it had waiting has arrived (messages are in order).</summary>
+        public event Action Flushed;
 
         public Bridge(Store store, IBridgeHost host) { this.store = store; this.host = host; }
 
@@ -64,6 +68,7 @@ namespace Voxa
                     lastSeq = 0; // a (re)loaded page counts from 1 again
                     mics = SafeMics();
                     SendState();
+                    if (pendingView != null) { var v = pendingView; pendingView = null; ShowView(v); }
                     break;
                 case "patch":
                     {
@@ -79,6 +84,7 @@ namespace Voxa
                     mics = SafeMics();
                     RequestState();
                     break;
+                case "flushed": Flushed?.Invoke(); break;
                 case "openFolder": host.OpenFolder(); break;
                 case "testPaste": host.TestPaste(); break;
                 case "toggle": host.Toggle(); break;
@@ -125,6 +131,14 @@ namespace Voxa
                 ["dir"] = host.DataDir ?? "",
                 ["seq"] = lastSeq,
             };
+        }
+
+        /// <summary>Switches the page to a view (home, settings, ...); sent once the page is ready.</summary>
+        public void ShowView(string v)
+        {
+            if (string.IsNullOrEmpty(v) || !Word.IsMatch(v)) return;
+            if (!ready) { pendingView = v; return; }
+            host.Post(new JObject { ["type"] = "view", ["v"] = v }.ToString(Formatting.None));
         }
 
         public void Toast(string text)
