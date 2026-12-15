@@ -85,4 +85,42 @@ public class StoreTests : IDisposable
         s.Patch("clearHistory", null);
         Assert.Empty((JArray)s.Data["hist"]);
     }
+
+    [Fact]
+    public void CorruptFileIsBackedUpBeforeOverwrite()
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes("{ not json \"groqKey\": ");
+        File.WriteAllBytes(P, bytes);
+        var s = new Store(P); s.Load(); s.SaveNow();
+        var bad = Directory.GetFiles(dir, "voxa-data.json.bad-*");
+        Assert.Single(bad);
+        Assert.Equal(bytes, File.ReadAllBytes(bad[0]));
+        Assert.Equal("clean", (string)JObject.Parse(File.ReadAllText(P))["cfg"]["mode"]);
+    }
+
+    [Fact]
+    public void MalformedPatchArgsAreIgnored()
+    {
+        var s = new Store(P); s.Load();
+        int changed = 0; s.Changed += () => changed++;
+        s.Patch("setCfg", null);
+        s.Patch("addDict", null);
+        s.Patch("removeDict", new JValue("x"));
+        s.Patch("removeSnip", JObject.Parse("{}"));
+        s.Patch("setCfg", JObject.Parse("{\"value\":1}"));
+        s.Patch("bogus", null);
+        Assert.Equal(0, changed);
+        Assert.Equal(3, ((JArray)s.Data["dict"]).Count);
+    }
+
+    [Fact]
+    public void SnapshotIsIndependentAndGetCfgWorks()
+    {
+        var s = new Store(P); s.Load();
+        var snap = s.Snapshot();
+        snap["cfg"]["mode"] = "zzz";
+        Assert.Equal("clean", s.GetCfg<string>("mode"));
+        Assert.True(s.GetCfg<bool>("hands"));
+        Assert.Null(s.GetCfg<string>("nope"));
+    }
 }

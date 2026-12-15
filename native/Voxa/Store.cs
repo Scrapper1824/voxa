@@ -19,8 +19,22 @@ namespace Voxa
 
         public static string DefaultPath => Path.Combine(Log.DataDir, "voxa-data.json");
 
+        // Callers must not mutate Data/Cfg directly; use Patch/AddHistory/AddUsage, Snapshot() and GetCfg<T>().
         public JObject Data { get; private set; }
         public JObject Cfg => (JObject)Data["cfg"];
+
+        /// <summary>Deep copy of all data, taken under the store lock.</summary>
+        public JObject Snapshot() { lock (L) return (JObject)Data.DeepClone(); }
+
+        public T GetCfg<T>(string key)
+        {
+            lock (L)
+            {
+                var v = Cfg[key];
+                if (v == null || v.Type == JTokenType.Null) return default(T);
+                try { return v.ToObject<T>(); } catch { return default(T); }
+            }
+        }
         public event Action Changed;
 
         static JObject DefaultCfg() => new JObject
@@ -66,7 +80,15 @@ namespace Voxa
                 {
                     if (File.Exists(path))
                     {
-                        var o = JObject.Parse(File.ReadAllText(path, Encoding.UTF8));
+                        JObject o;
+                        try { o = JObject.Parse(File.ReadAllText(path, Encoding.UTF8)); }
+                        catch (Exception e)
+                        {
+                            var bad = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                            try { File.Copy(path, bad, true); Log.Write("Store.Load: unreadable data file (" + e.GetType().Name + "), kept a copy at " + Path.GetFileName(bad)); }
+                            catch (Exception e2) { Log.Write("Store.Load: unreadable data file and backup failed: " + e2.GetType().Name); }
+                            o = new JObject();
+                        }
                         foreach (var p in o.Properties())
                         {
                             if (p.Name == "cfg" && p.Value is JObject c)
@@ -103,7 +125,7 @@ namespace Voxa
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     var tmp = path + ".tmp";
-                    File.WriteAllText(tmp, Data.ToString(Formatting.None), new UTF8Encoding(false));
+                    File.WriteAllText(tmp, Data.ToString(Formatting.None), new UTF8Encoding(false)); // under lock
                     if (File.Exists(path)) File.Replace(tmp, path, null);
                     else File.Move(tmp, path);
                 }
@@ -117,21 +139,33 @@ namespace Voxa
         {
             lock (L)
             {
-                switch (op)
+                try
                 {
-                    case "setCfg": Cfg[(string)arg["key"]] = arg["value"]?.DeepClone() ?? JValue.CreateNull(); break;
-                    case "addDict": Arr("dict").Insert(0, new JObject { ["from"] = (string)arg["from"], ["to"] = (string)arg["to"] }); break;
-                    case "removeDict": RemoveAt(Arr("dict"), (int)arg["index"]); break;
-                    case "addSnip": Arr("snips").Insert(0, new JObject { ["trigger"] = (string)arg["trigger"], ["text"] = (string)arg["text"] }); break;
-                    case "removeSnip": RemoveAt(Arr("snips"), (int)arg["index"]); break;
-                    case "clearHistory": Data["hist"] = new JArray(); break;
-                    default: Log.Write("Store.Patch: unknown op " + op); return;
+                    if (!Apply(op, arg)) return;
                 }
+                catch (Exception e) { Log.Write("Store.Patch " + op + " ignored: " + e.GetType().Name); return; }
             }
             Touched();
         }
 
-        static void RemoveAt(JArray a, int i) { if (i >= 0 && i < a.Count) a.RemoveAt(i); }
+        bool Apply(string op, JToken arg)
+        {
+                if (op != "clearHistory" && !(arg is JObject)) { Log.Write("Store.Patch " + op + ": bad argument"); return false; }
+                switch (op)
+                {
+                    case "setCfg": { var k = (string)arg["key"]; if (string.IsNullOrEmpty(k)) { Log.Write("Store.Patch setCfg: no key"); return false; } Cfg[k] = arg["value"]?.DeepClone() ?? JValue.CreateNull(); break; }
+                    case "addDict": Arr("dict").Insert(0, new JObject { ["from"] = (string)arg["from"], ["to"] = (string)arg["to"] }); break;
+                    case "removeDict": if (!RemoveAt(Arr("dict"), ToInt(arg["index"]))) return false; break;
+                    case "addSnip": Arr("snips").Insert(0, new JObject { ["trigger"] = (string)arg["trigger"], ["text"] = (string)arg["text"] }); break;
+                    case "removeSnip": if (!RemoveAt(Arr("snips"), ToInt(arg["index"]))) return false; break;
+                    case "clearHistory": Data["hist"] = new JArray(); break;
+                    default: Log.Write("Store.Patch: unknown op " + op); return false;
+                }
+                return true;
+        }
+
+        static int ToInt(JToken t) { if (t == null || (t.Type != JTokenType.Integer && t.Type != JTokenType.Float)) return -1; return (int)t; }
+        static bool RemoveAt(JArray a, int i) { if (i < 0 || i >= a.Count) return false; a.RemoveAt(i); return true; }
 
         public void AddHistory(JObject h)
         {
