@@ -28,6 +28,12 @@ namespace Voxa
         readonly Func<string> _key;
         readonly HttpClient _http;
         readonly Dictionary<string, int> _fails = new Dictionary<string, int>();
+        readonly Dictionary<string, DateTime> _skipSince = new Dictionary<string, DateTime>();
+
+        /// <summary>After 2 failures in a row a chat model is skipped for this long, then tried again with a fresh count.</summary>
+        public static readonly TimeSpan SkipFor = TimeSpan.FromMinutes(5);
+        /// <summary>Clock for the skip window; tests replace it.</summary>
+        public Func<DateTime> Now = () => DateTime.UtcNow;
 
         public TimeSpan TranscribeTimeout = TimeSpan.FromSeconds(60);
         public TimeSpan ChatTimeout = TimeSpan.FromSeconds(25);
@@ -70,13 +76,12 @@ namespace Voxa
             return o;
         }
 
-        /// <summary>Null when skipped (bad key, or the model already failed twice this session).</summary>
+        /// <summary>Null when skipped (bad key, or the model failed twice in a row less than 5 minutes ago).</summary>
         public async Task<string> Chat(string prompt, bool big, CancellationToken ct)
         {
             var model = big ? "openai/gpt-oss-120b" : "openai/gpt-oss-20b";
             var key = _key?.Invoke() ?? "";
-            int f; _fails.TryGetValue(model, out f);
-            if (!KeyRe.IsMatch(key) || f >= 2) return null;
+            if (!KeyRe.IsMatch(key) || Skipped(model)) return null;
 
             var json = JsonConvert.SerializeObject(new
             {
@@ -104,6 +109,7 @@ namespace Voxa
                 var em = Str(j as JObject, "error.message");
                 throw new VoxaException(string.IsNullOrEmpty(em) ? "empty reply" : em);
             }
+            lock (_fails) { _fails.Remove(model); _skipSince.Remove(model); } // a success resets the count
             return t.Trim();
         }
 
@@ -116,7 +122,28 @@ namespace Voxa
             return v != null && v.Type == JTokenType.String ? (string)v : null;
         }
 
-        void Fail(string model) { int f; _fails.TryGetValue(model, out f); _fails[model] = f + 1; }
+        bool Skipped(string model)
+        {
+            lock (_fails)
+            {
+                int f; _fails.TryGetValue(model, out f);
+                if (f < 2) return false;
+                DateTime since;
+                if (_skipSince.TryGetValue(model, out since) && Now() - since < SkipFor) return true;
+                _fails.Remove(model); _skipSince.Remove(model); // the skip has expired: try again with a fresh count
+                return false;
+            }
+        }
+
+        void Fail(string model)
+        {
+            lock (_fails)
+            {
+                int f; _fails.TryGetValue(model, out f);
+                _fails[model] = ++f;
+                if (f == 2) _skipSince[model] = Now();
+            }
+        }
 
         async Task<(HttpStatusCode, string)> Send(string url, HttpContent content, TimeSpan timeout, CancellationToken ct)
         {

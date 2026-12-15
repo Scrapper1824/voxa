@@ -96,6 +96,57 @@ namespace Voxa.Tests
         }
 
         [Fact]
+        public async Task ChatSkipExpiresAfterFiveMinutes()
+        {
+            var now = new DateTime(2026, 12, 15, 9, 0, 0, DateTimeKind.Utc);
+            var h = new FakeHandler { Reply = r => Json("not json") };
+            var g = new Groq(() => Key, h) { Now = () => now };
+            for (int i = 0; i < 2; i++)
+                await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            Assert.Null(await g.Chat("p", false, CancellationToken.None));
+            now = now.AddMinutes(4).AddSeconds(59);
+            Assert.Null(await g.Chat("p", false, CancellationToken.None));
+            Assert.Equal(2, h.Calls);
+            now = now.AddSeconds(1); // 5:00 after the skip began
+            h.Reply = r => Json(Good);
+            Assert.Equal("hi there", await g.Chat("p", false, CancellationToken.None));
+            Assert.Equal(3, h.Calls);
+        }
+
+        [Fact]
+        public async Task ChatSkipRetryStartsWithFreshCount()
+        {
+            var now = new DateTime(2026, 12, 15, 9, 0, 0, DateTimeKind.Utc);
+            var h = new FakeHandler { Reply = r => Json("not json") };
+            var g = new Groq(() => Key, h) { Now = () => now };
+            for (int i = 0; i < 2; i++)
+                await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            now = now.AddMinutes(5);
+            // one more failure after the expiry is not enough to skip again
+            await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            Assert.Equal(4, h.Calls);
+            Assert.Null(await g.Chat("p", false, CancellationToken.None));
+            Assert.Equal(4, h.Calls);
+        }
+
+        [Fact]
+        public async Task ChatSuccessResetsFailureCount()
+        {
+            var h = new FakeHandler { Reply = r => Json("not json") };
+            var g = new Groq(() => Key, h);
+            await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            h.Reply = r => Json(Good);
+            Assert.Equal("hi there", await g.Chat("p", false, CancellationToken.None));
+            h.Reply = r => Json("not json");
+            await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            // fail, success, fail: only one failure since the success, so not skipped
+            await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", false, CancellationToken.None));
+            Assert.Equal(4, h.Calls);
+            Assert.Null(await g.Chat("p", false, CancellationToken.None));
+        }
+
+        [Fact]
         public async Task ChatErrorMessageAndEmptyReply()
         {
             var h = new FakeHandler { Reply = r => Json("{\"error\":{\"message\":\"rate limited\"}}") };
@@ -149,6 +200,27 @@ namespace Voxa.Tests
         {
             var r = await LocalEngine.Run("echo [00:00.000]   hello   {file}", "C:\\x.wav", CancellationToken.None);
             Assert.Equal("hello C:\\x.wav", r);
+        }
+
+        [Fact]
+        public async Task LocalEngineTimesOutWhenCommandNeverExits()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var e = await Assert.ThrowsAsync<VoxaException>(() =>
+                LocalEngine.Run("ping -n 1000 127.0.0.1", "x", CancellationToken.None, TimeSpan.FromSeconds(1)));
+            Assert.Equal("Local command failed", e.Message);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(15), "took " + sw.Elapsed);
+        }
+
+        [Fact]
+        public async Task LocalEngineTimesOutWhenChildKeepsStdoutOpen()
+        {
+            // cmd.exe exits at once, but the background ping inherits stdout, so the read would never end.
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var e = await Assert.ThrowsAsync<VoxaException>(() =>
+                LocalEngine.Run("start /b ping -n 1000 127.0.0.1", "x", CancellationToken.None, TimeSpan.FromSeconds(1)));
+            Assert.Equal("Local command failed", e.Message);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(15), "took " + sw.Elapsed);
         }
 
         [Fact]
