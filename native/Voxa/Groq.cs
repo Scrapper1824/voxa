@@ -1,0 +1,123 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace Voxa
+{
+    /// <summary>An error whose message is shown to the user as-is.</summary>
+    public class VoxaException : Exception
+    {
+        public VoxaException(string message) : base(message) { }
+    }
+
+    /// <summary>Groq client: rawTranscribe (groq branch) and groqChat from index.html (d029695).</summary>
+    public class Groq
+    {
+        public const string TranscribeUrl = "https://api.groq.com/openai/v1/audio/transcriptions";
+        public const string ChatUrl = "https://api.groq.com/openai/v1/chat/completions";
+        static readonly Regex KeyRe = new Regex(@"^[A-Za-z0-9_\-]{20,}$", RegexOptions.CultureInvariant);
+
+        readonly Func<string> _key;
+        readonly HttpClient _http;
+        readonly Dictionary<string, int> _fails = new Dictionary<string, int>();
+
+        public TimeSpan TranscribeTimeout = TimeSpan.FromSeconds(60);
+        public TimeSpan ChatTimeout = TimeSpan.FromSeconds(25);
+
+        public Groq(Func<string> key, HttpMessageHandler handler = null)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            _key = key;
+            _http = handler == null ? new HttpClient() : new HttpClient(handler);
+            _http.Timeout = Timeout.InfiniteTimeSpan; // per-call timeouts below
+        }
+
+        static string Clip(string s) => s.Length > 200 ? s.Substring(0, 200) : s;
+
+        /// <summary>hint: the dict "to" values joined ", ". Filtered to [\w ,.\-] and cut to 400 as in the JS.</summary>
+        public async Task<string> Transcribe(byte[] wav, string lang, string hint, CancellationToken ct)
+        {
+            hint = Regex.Replace(hint ?? "", @"[^\w ,.\-]", "", RegexOptions.ECMAScript);
+            if (hint.Length > 400) hint = hint.Substring(0, 400);
+            var form = new MultipartFormDataContent();
+            form.Add(new StringContent("whisper-large-v3-turbo"), "model");
+            form.Add(new StringContent("text"), "response_format");
+            if (!string.IsNullOrEmpty(lang) && lang != "auto") form.Add(new StringContent(lang), "language");
+            form.Add(new StringContent(hint), "prompt");
+            var file = new ByteArrayContent(wav);
+            file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            form.Add(file, "file", "rec.wav");
+
+            string body; HttpStatusCode status;
+            try { (status, body) = await Send(TranscribeUrl, form, TranscribeTimeout, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new VoxaException("Groq request failed"); }
+            catch (HttpRequestException e) { throw new VoxaException(Clip(string.IsNullOrEmpty(e.Message) ? "Groq request failed" : e.Message)); }
+
+            var o = body.Trim();
+            if ((int)status >= 400 || o.StartsWith("{\"error\""))
+            {
+                var msg = Clip(o);
+                throw new VoxaException(msg.Length > 0 ? msg : "Groq request failed");
+            }
+            return o;
+        }
+
+        /// <summary>Null when skipped (bad key, or the model already failed twice this session).</summary>
+        public async Task<string> Chat(string prompt, bool big, CancellationToken ct)
+        {
+            var model = big ? "openai/gpt-oss-120b" : "openai/gpt-oss-20b";
+            var key = _key?.Invoke() ?? "";
+            int f; _fails.TryGetValue(model, out f);
+            if (!KeyRe.IsMatch(key) || f >= 2) return null;
+
+            var json = JsonConvert.SerializeObject(new
+            {
+                model,
+                temperature = 0.2,
+                reasoning_effort = "low",
+                max_completion_tokens = 2000,
+                messages = new[] { new { role = "user", content = prompt } }
+            });
+            var content = new StringContent(json, new UTF8Encoding(false), "application/json");
+
+            string body;
+            try { body = (await Send(ChatUrl, content, ChatTimeout, ct).ConfigureAwait(false)).Item2; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Fail(model); throw new VoxaException("bad reply from Groq"); }
+            catch (HttpRequestException) { Fail(model); throw new VoxaException("bad reply from Groq"); }
+
+            JObject j;
+            try { j = JObject.Parse(body); }
+            catch (JsonException) { Fail(model); throw new VoxaException("bad reply from Groq"); }
+            var t = (string)j.SelectToken("choices[0].message.content");
+            if (string.IsNullOrEmpty(t))
+            {
+                Fail(model);
+                var em = (string)j.SelectToken("error.message");
+                throw new VoxaException(string.IsNullOrEmpty(em) ? "empty reply" : em);
+            }
+            return t.Trim();
+        }
+
+        void Fail(string model) { int f; _fails.TryGetValue(model, out f); _fails[model] = f + 1; }
+
+        async Task<(HttpStatusCode, string)> Send(string url, HttpContent content, TimeSpan timeout, CancellationToken ct)
+        {
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                cts.CancelAfter(timeout);
+                var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key?.Invoke() ?? "");
+                using (var resp = await _http.SendAsync(req, cts.Token).ConfigureAwait(false))
+                    return (resp.StatusCode, await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            }
+        }
+    }
+}
