@@ -20,6 +20,8 @@ namespace Voxa
         [StructLayout(LayoutKind.Explicit)] struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
         [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION u; }
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
         static INPUT Key(ushort vk, bool up) => new INPUT
         {
@@ -84,19 +86,69 @@ namespace Voxa
             catch (Exception e) { Log.Write("enter failed: " + e.Message); }
         }
 
-        /// <summary>grabSelection: clipboard " ", Ctrl+C, wait 180 ms, read it back (trimmed). "" on any failure.</summary>
+        public const int PollMs = 20, CopyWaitMs = 800, KeysUpWaitMs = 300;
+
+        /// <summary>
+        /// grabSelection: clipboard " ", Ctrl+C, then wait for the clipboard to change (up to 800 ms, a second
+        /// Ctrl+C if it doesn't) and read it back (trimmed). "" on any failure. A fixed wait was too short for
+        /// slow clipboard owners such as Windows 11 Notepad.
+        /// </summary>
         public static string GrabSelection()
         {
             try
             {
+                WaitKeysUp(ModifiersUp, Thread.Sleep);
                 if (SetClipboard(" ") != null) return "";
-                Chord(VK_C);
-                Thread.Sleep(180);
+                bool changed = WaitForCopy(GetClipboardSequenceNumber, () => Chord(VK_C), Thread.Sleep);
+                if (!changed) Log.Write("grab selection: the clipboard did not change (nothing selected?)");
                 string s = "";
-                Sta(() => s = Clipboard.GetText(TextDataFormat.UnicodeText) ?? "");
+                for (int i = 0; i < 5; i++) // the owner may still have the clipboard open
+                {
+                    var err = Sta(() => s = Clipboard.GetText(TextDataFormat.UnicodeText) ?? "");
+                    if (err == null && (!changed || Js.Trim(s).Length > 0)) break;
+                    Thread.Sleep(40);
+                }
                 return Js.Trim(s);
             }
             catch (Exception e) { Log.Write("grab selection failed: " + e.GetType().Name); return ""; }
+        }
+
+        /// <summary>Ctrl, Alt, Shift and Win all physically up, so the target app sees a plain Ctrl+C.</summary>
+        static bool ModifiersUp()
+        {
+            foreach (var vk in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C })
+                if ((GetAsyncKeyState(vk) & 0x8000) != 0) return false;
+            return true;
+        }
+
+        /// <summary>Waits (bounded) until keysUp() is true. Returns whether it became true.</summary>
+        internal static bool WaitKeysUp(Func<bool> keysUp, Action<int> sleep, int waitMs = KeysUpWaitMs, int pollMs = 10)
+        {
+            for (int waited = 0; ; waited += pollMs)
+            {
+                if (keysUp()) return true;
+                if (waited >= waitMs) return false;
+                sleep(pollMs);
+            }
+        }
+
+        /// <summary>
+        /// Sends the copy and polls the clipboard sequence number every pollMs until it changes, for up to
+        /// waitMs; if it never does, sends the copy once more and polls again. True once it changed.
+        /// </summary>
+        internal static bool WaitForCopy(Func<uint> seq, Action sendCopy, Action<int> sleep, int pollMs = PollMs, int waitMs = CopyWaitMs)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                uint before = seq();
+                sendCopy();
+                for (int waited = 0; waited < waitMs; waited += pollMs)
+                {
+                    sleep(pollMs);
+                    if (seq() != before) return true;
+                }
+            }
+            return false;
         }
     }
 }

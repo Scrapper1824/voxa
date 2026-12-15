@@ -266,13 +266,15 @@ namespace Voxa
             return o;
         }
 
+        /// <summary>The AI reply; null when skipped or failed, "" when the model replied with nothing.</summary>
         async Task<string> Ai(string prompt, bool big, string engine)
         {
             if (engine != "groq") return null;
             try
             {
                 var t = await Task.Run(() => groq.Chat(prompt, big, CancellationToken.None));
-                if (!string.IsNullOrWhiteSpace(t)) return t;
+                if (t != null && t.Trim().Length == 0) { Log.Write("fast cleanup: empty reply"); return ""; }
+                return t;
             }
             catch (Exception e) { Log.Write("fast cleanup failed: " + e.Message); }
             return null;
@@ -299,8 +301,19 @@ namespace Voxa
                     Say(engine == "groq" ? "Command Mode could not reach Groq. Check your key and try again." : "Command Mode needs the Groq engine. Pick it in Settings.");
                     return;
                 }
+                if (output.Length == 0)
+                {
+                    Log.Write("command mode: empty reply (selection " + sel.Length + " chars)");
+                    SetPhase(Idle);
+                    Say("Voxa couldn't do that. Select the text you want changed and try again.");
+                    return;
+                }
             }
-            else if (d.NeedsAi) output = Pipeline.AfterAi(d, await Ai(d.Prompt, d.Big, engine), dict);
+            else if (d.NeedsAi)
+            {
+                var ai = await Ai(d.Prompt, d.Big, engine);
+                output = Pipeline.AfterAi(d, string.IsNullOrEmpty(ai) ? null : ai, dict); // blank = no AI result
+            }
             else output = d.Local;
 
             long t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

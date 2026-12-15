@@ -146,6 +146,22 @@ namespace Voxa.Tests
             Assert.Null(await g.Chat("p", false, CancellationToken.None));
         }
 
+        [Theory]
+        [InlineData("\"\"")]
+        [InlineData("\"  \\n \"")]
+        public async Task ChatEmptyContentReturnsEmptyAndIsNotAFailure(string content)
+        {
+            var h = new FakeHandler { Reply = r => Json("{\"choices\":[{\"message\":{\"content\":" + content + "}}]}") };
+            var g = new Groq(() => Key, h);
+            for (int i = 0; i < 4; i++) Assert.Equal("", await g.Chat("p", true, CancellationToken.None));
+            Assert.Equal(4, h.Calls); // never skipped
+            // and it doesn't add to real failures either: one failure after them is still not a skip
+            h.Reply = r => Json("not json");
+            await Assert.ThrowsAsync<VoxaException>(() => g.Chat("p", true, CancellationToken.None));
+            h.Reply = r => Json(Good);
+            Assert.Equal("hi there", await g.Chat("p", true, CancellationToken.None));
+        }
+
         [Fact]
         public async Task ChatErrorMessageAndEmptyReply()
         {

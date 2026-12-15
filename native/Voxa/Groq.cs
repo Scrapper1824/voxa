@@ -78,7 +78,10 @@ namespace Voxa
             return o;
         }
 
-        /// <summary>Null when skipped (bad key, or the model failed twice in a row less than 5 minutes ago).</summary>
+        /// <summary>
+        /// Null when skipped (bad key, or the model failed twice in a row less than 5 minutes ago).
+        /// "" when the model replied with empty content. Throws VoxaException on a network, HTTP or parse error.
+        /// </summary>
         public async Task<string> Chat(string prompt, bool big, CancellationToken ct)
         {
             var model = big ? "openai/gpt-oss-120b" : "openai/gpt-oss-20b";
@@ -95,8 +98,8 @@ namespace Voxa
             });
             var content = new StringContent(json, new UTF8Encoding(false), "application/json");
 
-            string body;
-            try { body = (await Send(ChatUrl, content, ChatTimeout, ct).ConfigureAwait(false)).Item2; }
+            string body; HttpStatusCode status;
+            try { (status, body) = await Send(ChatUrl, content, ChatTimeout, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Fail(model); throw new VoxaException("bad reply from Groq"); }
             catch (HttpRequestException) { Fail(model); throw new VoxaException("bad reply from Groq"); }
 
@@ -105,6 +108,9 @@ namespace Voxa
             catch (JsonException) { Fail(model); throw new VoxaException("bad reply from Groq"); }
             if (j == null || j.Type == JTokenType.Null) { Fail(model); throw new VoxaException("bad reply from Groq"); }
             var t = Str(j as JObject, "choices[0].message.content"); // non-string content counts as empty
+            // The model answered but had nothing to say (e.g. Command Mode with no selection): no result, and
+            // not a failure of the model, so it doesn't count toward the skip.
+            if (t != null && t.Trim().Length == 0 && (int)status < 400 && Str(j as JObject, "error.message") == null) return "";
             if (string.IsNullOrEmpty(t))
             {
                 Fail(model);
