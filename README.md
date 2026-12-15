@@ -3,9 +3,9 @@
 **Hold a key. Speak. Let go.** Clean text lands wherever your cursor is.
 Use it for essays, code, and talking to your AI. You speak about 3x faster than you type.
 
-## [⬇ Download for Windows](../../releases/latest)
+## Get it for Windows
 
-Prefer to build it yourself? See *Windows (native)* below.
+Build and install it from source with `install.ps1`. See *Windows (native)* below. There is no native release download yet.
 
 ## Features
 
